@@ -2,23 +2,18 @@
 
 import { useEffect, useRef, type RefObject } from "react";
 import { PlayerPhoto } from "@/components/players/PlayerPhoto";
-import type { PlayerRole, PublicPlayer } from "@/types/player";
+import type { PresentationPlayer } from "./types";
 
-export const ROLE_DISPLAY: Record<PlayerRole, string> = {
-  BATSMAN: "BATSMAN",
-  BOWLER: "BOWLER",
-  "ALL ROUNDER": "ALL-ROUNDER",
-};
-
-/** "01" of "89"; three digits once the field reaches 100. */
+/** Broadcast numbering: "01" of "89", "01" of "104" (always at least two digits). */
 export function padPosition(n: number, total: number): string {
-  return String(n).padStart(total >= 100 ? 3 : 2, "0");
+  void total;
+  return String(n).padStart(2, "0");
 }
 
-export function PlayerThumb({ player, className = "size-12" }: { player: PublicPlayer; className?: string }) {
+export function PlayerThumb({ player, className = "size-12" }: { player: Pick<PresentationPlayer, "name" | "photo" | "framing">; className?: string }) {
   return (
-    <span className={`relative block shrink-0 overflow-hidden rounded-xl bg-[#0b1220] ring-1 ring-gold/30 ${className}`}>
-      <PlayerPhoto src={player.photo} name={player.name} sizes="56px" stage />
+    <span className={`relative block shrink-0 overflow-hidden rounded-xl bg-[#140f09] ring-1 ring-gold/30 ${className}`}>
+      <PlayerPhoto src={player.photo} name={player.name} sizes="56px" stage tone="amber" retry framing={player.framing} zoom={false} alt={player.name} />
     </span>
   );
 }

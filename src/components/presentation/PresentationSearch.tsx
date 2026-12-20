@@ -4,8 +4,8 @@ import { m } from "motion/react";
 import { Search, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { cn, normalizeForSearch } from "@/lib/utils";
-import type { PublicPlayer } from "@/types/player";
-import { PlayerThumb, ROLE_DISPLAY, padPosition, useDialog } from "./shared";
+import { PlayerThumb, padPosition, useDialog } from "./shared";
+import type { PresentationPlayer } from "./types";
 
 const MAX_RESULTS = 40;
 
@@ -15,7 +15,7 @@ export function PresentationSearch({
   onSelect,
   onClose,
 }: {
-  players: PublicPlayer[];
+  players: PresentationPlayer[];
   currentIndex: number;
   onSelect: (index: number) => void;
   onClose: () => void;
@@ -78,7 +78,7 @@ export function PresentationSearch({
         aria-modal="true"
         aria-label="Search player"
         tabIndex={-1}
-        className="w-full max-w-2xl overflow-hidden rounded-3xl border border-gold/30 bg-[#0a0f1c]/95 text-white shadow-[0_40px_120px_-20px_rgb(0_0_0/0.9)] outline-none"
+        className="w-full max-w-2xl overflow-hidden rounded-3xl border border-gold/30 bg-[#0e0b08]/95 text-white shadow-[0_40px_120px_-20px_rgb(0_0_0/0.9)] outline-none"
         initial={{ y: -16, scale: 0.98 }}
         animate={{ y: 0, scale: 1 }}
         exit={{ y: -10, scale: 0.98 }}
@@ -137,7 +137,8 @@ export function PresentationSearch({
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-base font-bold uppercase tracking-wide">{player.name}</span>
                     <span className="mt-0.5 block text-xs font-semibold tracking-[0.18em] text-gold-light/80">
-                      {player.role ? ROLE_DISPLAY[player.role] : "ROLE NOT LISTED"}
+                      {player.role ?? "ROLE NOT LISTED"}
+                      {player.team && <span className="text-white/45">{` · ${player.team}`}</span>}
                     </span>
                   </span>
                   {index === currentIndex ? (

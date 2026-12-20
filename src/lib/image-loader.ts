@@ -1,4 +1,4 @@
 export default function imageLoader({ src, width }: { src: string; width: number }): string {
-  if (src.startsWith("/api/photos/")) return `${src}?w=${width}`;
+  if (/^\/api\/(victory-cup\/)?photos\//.test(src)) return `${src}?w=${width}`;
   return src;
 }

@@ -161,6 +161,11 @@ body:has([data-presentation]) {
   }
 }
 
+/* Victory Cup arched portrait window (round-headed arch, square base). */
+.victory-arch {
+  border-radius: 50% 50% 3px 3px / 26% 26% 3px 3px;
+}
+
 /* Angled gold photo frame: top-left and bottom-right corners cut at 45°. */
 .presentation-frame {
   --cut: clamp(1.5rem, 2.8vw, 3.4rem);

@@ -1,5 +1,5 @@
 import "server-only";
-import type { SheetsConfig } from "@/lib/env";
+import type { SheetsConfig, SheetLocation, VictoryCupSheetsConfig } from "@/lib/env";
 import { GoogleAuthError, SCOPES, getAccessToken } from "@/lib/google-auth";
 
 export type SheetsErrorCode =
@@ -114,7 +114,7 @@ const titleCache: Map<string, { title: string; expires: number }> = ((globalThis
   __fplSheetTitles?: Map<string, { title: string; expires: number }>;
 }).__fplSheetTitles ??= new Map());
 
-async function resolveSheetTitle(config: SheetsConfig, token: string): Promise<string> {
+async function resolveSheetTitle(config: SheetLocation, token: string): Promise<string> {
   if (config.sheetGid === null) return config.sheetName!;
   const cacheKey = `${config.spreadsheetId}:${config.sheetGid}`;
   const cached = titleCache.get(cacheKey);
@@ -185,4 +185,93 @@ export async function fetchPublicColumns(config: SheetsConfig): Promise<PublicCo
   }
 
   return { names: columns.names.slice(1), photos: columns.photos.slice(1), roles: columns.roles.slice(1) };
+}
+
+/* ------------------------------------------------------------------------------------------------
+ * Victory Cup – Season 2 player database.
+ * Columns are found by their header text (the first row of the configured range), not by position,
+ * so moving a column in the sheet does not break or mix up the data. Required: player name and role.
+ * Optional: serial number, photo, team. Only those columns are ever requested; any other column
+ * (timestamps, phone numbers, fees, payment screenshots) is never read beyond its header.
+ * ---------------------------------------------------------------------------------------------- */
+
+export type VictoryField = "serial" | "name" | "photo" | "role" | "team";
+
+const VICTORY_HEADERS: Record<VictoryField, RegExp> = {
+  serial: /^\s*(serial(\s*(no\.?|number|#))?|s\.?\s*no\.?|sl\.?\s*no\.?|sr\.?\s*no\.?|#|no\.?)\s*$/i,
+  name: /^\s*(player\s*)?(full\s*)?name\s*$|^\s*player\s*$/i,
+  photo: /photo|picture|image|\bpic\b|drive/i,
+  role: /role|speciali[sz]ation|^\s*(player\s*|playing\s*)?type\s*$/i,
+  team: /team|franchise|squad/i,
+};
+const REQUIRED_FIELDS: readonly VictoryField[] = ["name", "role"];
+/** Private registration columns (contact details, payments). Never mapped to anything, whatever else the header says. */
+const PRIVATE_HEADER = /mob|phone|contact|whats\s*app|e-?mail|fee|payment|paid|screenshot|upi|transaction|txn|address|aadha?ar|pan\b|dob|birth|age\b/i;
+
+export interface VictoryColumnMap {
+  tab: string;
+  headerRow: number;
+  /** Sheet column letter and header text for each field found. */
+  columns: Partial<Record<VictoryField, { column: string; header: string }>>;
+}
+
+const letter = (n: number): string => (n >= 26 ? letter(Math.floor(n / 26) - 1) : "") + String.fromCharCode(65 + (n % 26));
+const letterIndex = (c: string) => [...c.toUpperCase()].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) - 1;
+
+/** Matches header cells to fields. Pure; exported for tests. */
+export function mapVictoryHeaders(headers: string[], firstColumn = "A"): VictoryColumnMap["columns"] {
+  const offset = letterIndex(firstColumn);
+  const found: VictoryColumnMap["columns"] = {};
+  headers.forEach((raw, i) => {
+    const header = String(raw ?? "").trim();
+    if (!header || PRIVATE_HEADER.test(header)) return;
+    const matches = (Object.keys(VICTORY_HEADERS) as VictoryField[]).filter((f) => VICTORY_HEADERS[f].test(header));
+    // "Photo URL / Drive Link" must not also count as a name; "Team Name" is a team, not a player name.
+    const field = matches.includes("team") ? "team" : matches.includes("photo") ? "photo" : matches[0];
+    if (!field) return;
+    if (found[field]) throw new SheetsError("columns", `Two columns look like the ${field} column ("${found[field]!.header}" and "${header}")`);
+    found[field] = { column: letter(offset + i), header };
+  });
+  const missing = REQUIRED_FIELDS.filter((f) => !found[f]);
+  if (missing.length) throw new SheetsError("columns", `Required column not found: ${missing.join(", ")}`);
+  return found;
+}
+
+export async function fetchVictoryCupColumns(config: VictoryCupSheetsConfig): Promise<PublicColumns & { serials?: string[]; teams?: string[]; map: VictoryColumnMap }> {
+  let token: string;
+  try {
+    token = await getAccessToken(config.clientEmail, config.privateKey, SCOPES.sheets);
+  } catch (error) {
+    const status = error instanceof GoogleAuthError ? error.status : undefined;
+    throw new SheetsError("auth", (error as Error).message, status);
+  }
+  const title = await resolveSheetTitle(config, token);
+  const sheet = quoteSheet(title);
+  const { from, to, first, last } = config.range;
+  const base = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(config.spreadsheetId)}`;
+
+  const headerJson = (await (
+    await googleGet(`${base}/values/${encodeURIComponent(`${sheet}!${from}${first}:${to}${first}`)}?valueRenderOption=FORMATTED_VALUE`, token)
+  ).json()) as { values?: unknown[][] };
+  const columns = mapVictoryHeaders((headerJson.values?.[0] ?? []).map((v) => String(v ?? "")), from);
+
+  const fields = (Object.keys(columns) as VictoryField[]).sort();
+  const params = new URLSearchParams({ majorDimension: "COLUMNS", valueRenderOption: "FORMATTED_VALUE" });
+  for (const f of fields) params.append("ranges", `${sheet}!${columns[f]!.column}${first + 1}:${columns[f]!.column}${last ?? ""}`);
+  const json = (await (await googleGet(`${base}/values:batchGet?${params}`, token)).json()) as { valueRanges?: { values?: unknown[][] }[] };
+  if (!Array.isArray(json.valueRanges) || json.valueRanges.length !== fields.length) {
+    throw new SheetsError("bad_response", "Unexpected batchGet response shape");
+  }
+  const get = (f: VictoryField): string[] | undefined => {
+    const i = fields.indexOf(f);
+    return i < 0 ? undefined : (json.valueRanges![i]?.values?.[0] ?? []).map((v) => (typeof v === "string" ? v : String(v ?? "")));
+  };
+  return {
+    serials: get("serial"),
+    names: get("name")!,
+    photos: get("photo") ?? [],
+    roles: get("role")!,
+    teams: get("team"),
+    map: { tab: title, headerRow: first, columns },
+  };
 }

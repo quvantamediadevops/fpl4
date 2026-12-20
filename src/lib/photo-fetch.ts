@@ -1,5 +1,5 @@
 import "server-only";
-import { getSheetsConfig } from "@/lib/env";
+import { getGoogleCredentials } from "@/lib/env";
 import { GoogleAuthError, SCOPES, getAccessToken } from "@/lib/google-auth";
 import type { PhotoSource } from "@/types/player";
 
@@ -46,14 +46,19 @@ export function sniffImage(bytes: Uint8Array): ImageType | null {
 async function readImage(response: Response): Promise<PhotoResult> {
   const declared = Number(response.headers.get("content-length") ?? 0);
   if (declared > MAX_BYTES) return { ok: false, reason: "too_large" };
-  const body = await response.arrayBuffer();
+  let body: ArrayBuffer;
+  try {
+    body = await response.arrayBuffer();
+  } catch {
+    return { ok: false, reason: "upstream_error" }; // body cut off or timed out mid-download: transient, never "no photo"
+  }
   if (body.byteLength > MAX_BYTES) return { ok: false, reason: "too_large" };
   const type = sniffImage(new Uint8Array(body));
   return type ? { ok: true, body, contentType: type } : { ok: false, reason: "unsupported_format" };
 }
 
-/** Per-request limit so a slow or hanging Google response becomes "unavailable" (initials), never a stuck image. */
-const GOOGLE_TIMEOUT_MS = 8_000;
+/** Per-request limit (headers and body) so a hanging Google response becomes a transient failure, never a stuck image. */
+const GOOGLE_TIMEOUT_MS = 12_000;
 
 async function get(url: string, token?: string): Promise<Response | null> {
   try {
@@ -64,7 +69,7 @@ async function get(url: string, token?: string): Promise<Response | null> {
       signal: AbortSignal.timeout(GOOGLE_TIMEOUT_MS),
     });
   } catch {
-    return null; // network error or timeout → upstream_error → initials, retried after 60 s
+    return null; // network error or timeout → upstream_error (transient: retried, never cached)
   }
 }
 
@@ -83,7 +88,7 @@ async function classifyDriveError(response: Response): Promise<PhotoFailure> {
 }
 
 async function fetchDrivePhoto(fileId: string, width: number): Promise<PhotoResult> {
-  const config = getSheetsConfig();
+  const config = getGoogleCredentials();
   if (!config) return { ok: false, reason: "not_configured" };
 
   let token: string;
@@ -101,7 +106,12 @@ async function fetchDrivePhoto(fileId: string, width: number): Promise<PhotoResu
   if (!meta) return { ok: false, reason: "upstream_error" };
   if (!meta.ok) return { ok: false, reason: await classifyDriveError(meta) };
 
-  const info = (await meta.json()) as { mimeType?: string; size?: string; trashed?: boolean; thumbnailLink?: string };
+  let info: { mimeType?: string; size?: string; trashed?: boolean; thumbnailLink?: string };
+  try {
+    info = (await meta.json()) as typeof info;
+  } catch {
+    return { ok: false, reason: "upstream_error" };
+  }
   if (info.trashed) return { ok: false, reason: "not_found" };
   if (!info.mimeType?.startsWith("image/") || info.mimeType.includes("svg")) return { ok: false, reason: "not_image" };
 
@@ -135,12 +145,14 @@ export function fetchPlayerPhoto(source: PhotoSource, width: number): Promise<Ph
   return source.kind === "drive" ? fetchDrivePhoto(source.fileId, width) : fetchDirectPhoto(source.url);
 }
 
-/** How long a failure is remembered at the edge before Google is asked again. */
+/** Temporary Google / network trouble: retried and never remembered as "no photo". */
+export function isTransientFailure(reason: PhotoFailure): boolean {
+  return reason === "upstream_error" || reason === "rate_limited";
+}
+
+/** How long a permanent failure is remembered at the edge before Google is asked again. */
 export function failureTtlSeconds(reason: PhotoFailure): number {
   switch (reason) {
-    case "rate_limited":
-    case "upstream_error":
-      return 60;
     case "api_disabled":
     case "no_access":
     case "not_configured":

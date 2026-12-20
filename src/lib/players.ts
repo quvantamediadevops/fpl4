@@ -5,7 +5,7 @@ import { getSheetsConfig } from "@/lib/env";
 import { parsePhotoSource, photoIdentity } from "@/lib/google-drive";
 import { SheetsError, fetchPublicColumns, type PublicColumns } from "@/lib/google-sheets";
 import { getCachedDataset } from "@/lib/player-cache";
-import { slugify, stableHash } from "@/lib/utils";
+import { normalizeName, slugify, stableHash } from "@/lib/utils";
 import type {
   PlayerDataset,
   PlayerDirectoryResult,
@@ -32,13 +32,7 @@ export function normalizeRole(raw: string | undefined): PlayerRole | null {
   return ROLE_ALIASES[key] ?? null;
 }
 
-export function normalizeName(raw: string | undefined): string | null {
-  const name = (raw ?? "").replace(/\s+/g, " ").trim().slice(0, 80);
-  if (!/[\p{L}]/u.test(name)) return null;
-  const sameCase = name === name.toUpperCase() || name === name.toLowerCase();
-  if (!sameCase) return name;
-  return name.toLowerCase().replace(/(^|[\s.'-])(\p{L})/gu, (_, sep: string, ch: string) => sep + ch.toUpperCase());
-}
+export { normalizeName } from "@/lib/utils";
 
 export function buildDataset(columns: PublicColumns): PlayerDataset {
   const rowCount = Math.max(columns.names.length, columns.photos.length, columns.roles.length);

@@ -4,23 +4,20 @@ import { m } from "motion/react";
 import { Search, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { cn, normalizeForSearch } from "@/lib/utils";
-import { PLAYER_ROLES, type PublicPlayer, type RoleFilter } from "@/types/player";
-import { PlayerThumb, ROLE_DISPLAY, padPosition, useDialog } from "./shared";
+import { PlayerThumb, padPosition, useDialog } from "./shared";
+import type { PresentationPlayer, PresentationRole } from "./types";
 
-const FILTER_LABEL: Record<RoleFilter, string> = {
-  ALL: "All",
-  BATSMAN: "Batsmen",
-  BOWLER: "Bowlers",
-  "ALL ROUNDER": "All-Rounders",
-};
+const ALL = "ALL";
 
 export function PresentationPlayerList({
   players,
+  roles,
   currentIndex,
   onSelect,
   onClose,
 }: {
-  players: PublicPlayer[];
+  players: PresentationPlayer[];
+  roles: readonly PresentationRole[];
   currentIndex: number;
   onSelect: (index: number) => void;
   onClose: () => void;
@@ -30,20 +27,21 @@ export function PresentationPlayerList({
   useDialog(panelRef, onClose);
 
   const [query, setQuery] = useState("");
-  const [role, setRole] = useState<RoleFilter>("ALL");
+  const [role, setRole] = useState<string>(ALL);
   const names = useMemo(() => players.map((p) => normalizeForSearch(p.name)), [players]);
 
   const counts = useMemo(() => {
-    const c: Record<RoleFilter, number> = { ALL: players.length, BATSMAN: 0, BOWLER: 0, "ALL ROUNDER": 0 };
-    for (const p of players) if (p.role) c[p.role] += 1;
+    const c = new Map<string, number>([[ALL, players.length], ...roles.map((r) => [r.label, 0] as [string, number])]);
+    for (const p of players) if (p.role && c.has(p.role)) c.set(p.role, c.get(p.role)! + 1);
     return c;
-  }, [players]);
+  }, [players, roles]);
+  const filters = useMemo(() => [{ label: ALL, filter: "All" }, ...roles], [roles]);
 
   const visible = useMemo(() => {
     const q = normalizeForSearch(query);
     const out: number[] = [];
     players.forEach((p, i) => {
-      if ((role === "ALL" || p.role === role) && (!q || names[i]?.includes(q))) out.push(i);
+      if ((role === ALL || p.role === role) && (!q || names[i]?.includes(q))) out.push(i);
     });
     return out;
   }, [players, names, query, role]);
@@ -70,7 +68,7 @@ export function PresentationPlayerList({
         aria-modal="true"
         aria-labelledby="player-list-title"
         tabIndex={-1}
-        className="absolute inset-y-0 right-0 flex w-full flex-col border-l border-gold/25 bg-[#080c17]/97 text-white shadow-[-30px_0_80px_-20px_rgb(0_0_0/0.8)] outline-none sm:w-[26rem] xl:w-[28rem]"
+        className="absolute inset-y-0 right-0 flex w-full flex-col border-l border-gold/25 bg-[#0d0a07]/97 text-white shadow-[-30px_0_80px_-20px_rgb(0_0_0/0.8)] outline-none sm:w-[26rem] xl:w-[28rem]"
         initial={{ x: "100%" }}
         animate={{ x: 0 }}
         exit={{ x: "100%" }}
@@ -106,7 +104,7 @@ export function PresentationPlayerList({
             />
           </label>
           <div className="no-scrollbar -mx-5 flex gap-2 overflow-x-auto px-5" role="group" aria-label="Filter by role">
-            {(["ALL", ...PLAYER_ROLES] as const).map((r) => (
+            {filters.map(({ label: r, filter }) => (
               <button
                 key={r}
                 type="button"
@@ -117,8 +115,8 @@ export function PresentationPlayerList({
                   role === r ? "border-gold bg-gold text-[#111827]" : "border-white/15 text-white/75 hover:border-gold/50 hover:text-white",
                 )}
               >
-                {FILTER_LABEL[r]}
-                <span className={cn("tabular-nums", role === r ? "text-[#111827]/70" : "text-white/40")}>{counts[r]}</span>
+                {filter}
+                <span className={cn("tabular-nums", role === r ? "text-[#111827]/70" : "text-white/40")}>{counts.get(r) ?? 0}</span>
               </button>
             ))}
           </div>
@@ -148,7 +146,8 @@ export function PresentationPlayerList({
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-sm font-bold uppercase tracking-wide">{player.name}</span>
                       <span className="mt-0.5 block text-[11px] font-semibold tracking-[0.16em] text-gold-light/75">
-                        {player.role ? ROLE_DISPLAY[player.role] : "ROLE NOT LISTED"}
+                        {player.role ?? "ROLE NOT LISTED"}
+                        {player.team && <span className="text-white/45">{` · ${player.team}`}</span>}
                       </span>
                     </span>
                   </button>

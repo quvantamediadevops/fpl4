@@ -72,3 +72,12 @@ export const roleMeta: Record<
     dot: "bg-ar",
   },
 };
+
+/** Display name from a registration cell: whitespace collapsed, ALL-CAPS/lowercase entries title-cased; null without a letter. */
+export function normalizeName(raw: string | undefined): string | null {
+  const name = (raw ?? "").replace(/\s+/g, " ").trim().slice(0, 80);
+  if (!/[\p{L}]/u.test(name)) return null;
+  const sameCase = name === name.toUpperCase() || name === name.toLowerCase();
+  if (!sameCase) return name;
+  return name.toLowerCase().replace(/(^|[\s.'-])(\p{L})/gu, (_, sep: string, ch: string) => sep + ch.toUpperCase());
+}

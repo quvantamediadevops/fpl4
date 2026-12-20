@@ -3,15 +3,14 @@
 import { AnimatePresence, m, useReducedMotion, type Variants } from "motion/react";
 import { ChevronLeft, ChevronRight, List, Maximize, Minimize, Search } from "lucide-react";
 import { useCallback, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
-import { Emblem } from "@/components/layout/Logo";
 import { PlayerPhoto } from "@/components/players/PlayerPhoto";
-import { site } from "@/config/site";
 import { cn } from "@/lib/utils";
-import type { PublicPlayer } from "@/types/player";
 import { PresentationPlayerList } from "./PresentationPlayerList";
 import { PresentationSearch } from "./PresentationSearch";
-import { StadiumBackdrop } from "./StadiumBackdrop";
-import { ROLE_DISPLAY, padPosition } from "./shared";
+import { VictoryBackdrop } from "@/components/victory-cup/VictoryBackdrop";
+import { VictoryCrest } from "@/components/victory-cup/VictoryCrest";
+import { padPosition } from "./shared";
+import type { PresentationBrand, PresentationPlayer, PresentationRole } from "./types";
 import { useFitText } from "./useFitText";
 
 /** The photo frame is ~40% of the viewport width side by side, ~70% when stacked. */
@@ -89,7 +88,21 @@ function isTyping(target: EventTarget | null) {
   return target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
 }
 
-export function PlayerPresentation({ players, initialIndex }: { players: PublicPlayer[]; initialIndex: number }) {
+export function PlayerPresentation({
+  players,
+  initialIndex,
+  brand,
+  roles,
+  fullscreenKey = false,
+}: {
+  players: PresentationPlayer[];
+  initialIndex: number;
+  brand: PresentationBrand;
+  /** Roles the player list can filter by, in display order. */
+  roles: readonly PresentationRole[];
+  /** F toggles fullscreen (ignored while typing, with modifier keys, or when an overlay is open). */
+  fullscreenKey?: boolean;
+}) {
   const total = players.length;
   const [[index, direction], setPosition] = useState<[number, number]>([initialIndex, 0]);
   const [panel, setPanel] = useState<"search" | "list" | null>(null);
@@ -142,11 +155,14 @@ export function PlayerPresentation({ players, initialIndex }: { players: PublicP
       } else if (e.key === "ArrowLeft" || e.key === "PageUp") {
         e.preventDefault();
         setPosition(([current, dir]) => (current > 0 ? [current - 1, -1] : [current, dir]));
+      } else if (fullscreenKey && (e.key === "f" || e.key === "F") && !e.repeat && document.fullscreenEnabled) {
+        e.preventDefault();
+        toggleFullscreen();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [panel, total]);
+  }, [panel, total, fullscreenKey, toggleFullscreen]);
 
   // Warm the neighbouring photos at the same rendition the frame will request.
   useEffect(() => {
@@ -165,17 +181,23 @@ export function PlayerPresentation({ players, initialIndex }: { players: PublicP
 
   return (
     <div data-presentation className={cn("fixed inset-0 z-50 flex flex-col overflow-hidden text-white antialiased", idle && "cursor-none")}>
-      <StadiumBackdrop />
+      <VictoryBackdrop />
 
       {/* Header: league lockup and controls */}
       <header className="relative z-10 flex shrink-0 items-center justify-between gap-3 px-[clamp(1rem,3vw,3.5rem)] pt-[clamp(0.75rem,2.4vh,2.25rem)]">
         <div className="flex min-w-0 items-center gap-3 wide:gap-4">
-          <Emblem className="h-10 w-9 drop-shadow-[0_0_16px_rgb(212_167_44/0.5)] wide:h-[clamp(2.75rem,5.5vh,4rem)] wide:w-[clamp(2.5rem,5vh,3.65rem)]" />
+          <VictoryCrest className="h-10 w-9 drop-shadow-[0_0_16px_rgb(212_167_44/0.5)] wide:h-[clamp(2.75rem,5.5vh,4rem)] wide:w-[clamp(2.5rem,5vh,3.65rem)]" />
           <div className="min-w-0 leading-tight">
             <p className="text-[clamp(0.68rem,1.05vw,1.15rem)] font-extrabold tracking-[0.12em] sm:tracking-[0.18em]">
-              FERTILIZER<br className="sm:hidden" /> PREMIER LEAGUE
+              {brand.title[0]}
+              {brand.title[1] !== undefined && (
+                <>
+                  <br className="sm:hidden" />
+                  {` ${brand.title[1]}`}
+                </>
+              )}
             </p>
-            <p className="mt-1 text-[clamp(0.6rem,0.85vw,0.95rem)] font-bold tracking-[0.34em] text-gold">{site.seasonUpper}</p>
+            <p className="mt-1 text-[clamp(0.6rem,0.85vw,0.95rem)] font-bold tracking-[0.34em] text-gold">{brand.season}</p>
           </div>
         </div>
 
@@ -202,7 +224,7 @@ export function PlayerPresentation({ players, initialIndex }: { players: PublicP
         <PhotoFrame player={player} direction={direction} isFullscreen={isFullscreen} />
 
         <div className="flex w-full min-w-0 flex-col items-center text-center wide:items-start wide:text-left">
-          <BrandLockup />
+          <BrandLockup brand={brand} />
 
           <p className="flex items-center gap-3 text-[clamp(0.68rem,1.05vw,1.2rem)] font-bold tracking-[0.42em] text-gold-light">
             <span className="h-px w-[clamp(1.5rem,3.2vw,4.5rem)] bg-gradient-to-r from-transparent to-gold" aria-hidden="true" />
@@ -234,7 +256,7 @@ export function PlayerPresentation({ players, initialIndex }: { players: PublicP
                     className="relative mt-[2.6dvh] inline-flex items-center overflow-hidden rounded-full bg-[linear-gradient(135deg,#fbe7a8_0%,#e2b94a_35%,#c8961e_70%,#a87916_100%)] px-[clamp(1.25rem,2.2vw,2.6rem)] py-[clamp(0.45rem,1.1vh,0.95rem)] text-[clamp(0.85rem,1.6vw,1.95rem)] font-black tracking-[0.24em] text-[#111827] shadow-[0_12px_44px_-10px_rgb(212_167_44/0.85),inset_0_1px_0_rgb(255_255_255/0.6),inset_0_-2px_0_rgb(0_0_0/0.15)]"
                   >
                     <span className="absolute inset-y-0 left-0 w-1/2 bg-[linear-gradient(100deg,transparent,rgb(255_255_255/0.35),transparent)]" aria-hidden="true" />
-                    <span className="relative">{ROLE_DISPLAY[player.role]}</span>
+                    <span className="relative">{player.role}</span>
                   </m.span>
                 )}
               </m.div>
@@ -255,7 +277,7 @@ export function PlayerPresentation({ players, initialIndex }: { players: PublicP
       </footer>
 
       <p className="sr-only" aria-live="polite">
-        {`${player.name}${player.role ? `, ${ROLE_DISPLAY[player.role].toLowerCase()}` : ""}. Player ${index + 1} of ${total}.`}
+        {`${player.name}${player.role ? `, ${player.role.toLowerCase()}` : ""}. Player ${index + 1} of ${total}.`}
       </p>
 
       <AnimatePresence>
@@ -263,54 +285,70 @@ export function PlayerPresentation({ players, initialIndex }: { players: PublicP
           <PresentationSearch key="search" players={players} currentIndex={index} onSelect={select} onClose={() => setPanel(null)} />
         )}
         {panel === "list" && showChrome && (
-          <PresentationPlayerList key="list" players={players} currentIndex={index} onSelect={select} onClose={() => setPanel(null)} />
+          <PresentationPlayerList key="list" players={players} roles={roles} currentIndex={index} onSelect={select} onClose={() => setPanel(null)} />
         )}
       </AnimatePresence>
     </div>
   );
 }
 
-function PhotoFrame({ player, direction, isFullscreen }: { player: PublicPlayer; direction: number; isFullscreen: boolean }) {
+/** Arched portrait window: double gold rule, a crest at the keystone and a plinth beneath, like a trophy cabinet. */
+function PhotoFrame({ player, direction, isFullscreen }: { player: PresentationPlayer; direction: number; isFullscreen: boolean }) {
   return (
     <div
       className={cn(
-        "presentation-frame relative aspect-[9/10] w-[min(70vw,38dvh)] shrink-0 wide:w-auto wide:justify-self-center",
-        isFullscreen ? "wide:h-[min(80vh,46vw,calc(100dvh-8rem))]" : "wide:h-[min(74vh,44vw,calc(100dvh-10rem))]",
+        "relative aspect-[9/10] w-[min(68vw,36dvh)] shrink-0 wide:w-auto wide:justify-self-center",
+        isFullscreen ? "wide:h-[min(78vh,45vw,calc(100dvh-9rem))]" : "wide:h-[min(72vh,43vw,calc(100dvh-11rem))]",
       )}
     >
-      {/* glow behind the frame and a light pool beneath it */}
-      <div className="absolute -inset-[10%] rounded-full bg-[radial-gradient(closest-side,rgb(245_217_138/0.30),rgb(212_167_44/0.12)_55%,transparent)] blur-2xl" aria-hidden="true" />
-      <div className="absolute inset-x-[8%] -bottom-[7%] h-[12%] rounded-[50%] bg-[radial-gradient(closest-side,rgb(245_217_138/0.45),transparent)] blur-xl" aria-hidden="true" />
+      {/* amber halo and the light pool on the plinth */}
+      <div className="absolute -inset-[12%] rounded-[50%] bg-[radial-gradient(closest-side,rgb(255_190_92/0.26),rgb(214_150_47/0.08)_60%,transparent)] blur-2xl" aria-hidden="true" />
 
-      <div className="relative h-full w-full [filter:drop-shadow(0_0_22px_rgb(212_167_44/0.45))_drop-shadow(0_30px_40px_rgb(0_0_0/0.7))]">
-        <div className="presentation-chamfer h-full w-full bg-[linear-gradient(155deg,#fdf0c4_0%,#e0b544_22%,#8a6612_50%,#d4a72c_75%,#fbe7a8_100%)] p-[var(--rim)]">
-          <div className="presentation-chamfer-inner relative h-full w-full overflow-hidden bg-[#0b1220]">
-            <AnimatePresence initial={false} custom={direction}>
-              <m.div key={player.id} custom={direction} variants={photoVariants} initial="enter" animate="center" exit="exit" className="absolute inset-0">
-                <PlayerPhoto src={player.photo} name={player.name} sizes={PHOTO_SIZES} priority stage />
-              </m.div>
-            </AnimatePresence>
-            {/* inner light: top sheen and bottom shade so the frame reads as lit */}
-            <div className="pointer-events-none absolute inset-0 bg-[linear-gradient(180deg,rgb(255_255_255/0.08),transparent_22%,transparent_70%,rgb(0_0_0/0.45))]" aria-hidden="true" />
+      <div className="victory-arch relative h-full w-full bg-[linear-gradient(180deg,#fff0c2_0%,#d9a441_30%,#7a5514_62%,#e8b65a_100%)] p-[clamp(2px,0.22vw,4px)] shadow-[0_30px_60px_-12px_rgb(0_0_0/0.85),0_0_36px_rgb(214_150_47/0.35)]">
+        <div className="victory-arch h-full w-full bg-[#0b0906] p-[clamp(4px,0.45vw,8px)]">
+          <div className="victory-arch h-full w-full bg-[linear-gradient(180deg,#f6d58c,#9b6e1f)] p-px">
+            <div className="victory-arch relative h-full w-full overflow-hidden bg-[#100c08]">
+              <AnimatePresence initial={false} custom={direction}>
+                <m.div key={player.id} custom={direction} variants={photoVariants} initial="enter" animate="center" exit="exit" className="absolute inset-0">
+                  <PlayerPhoto
+                    src={player.photo}
+                    name={player.name}
+                    sizes={PHOTO_SIZES}
+                    priority
+                    stage
+                    tone="amber"
+                    retry
+                    framing={player.framing}
+                    alt={`${player.name}, Victory Cup Season 2 player`}
+                  />
+                </m.div>
+              </AnimatePresence>
+              {/* warm top light and floor shade */}
+              <div className="pointer-events-none absolute inset-0 bg-[linear-gradient(180deg,rgb(255_220_150/0.10),transparent_25%,transparent_72%,rgb(0_0_0/0.42))]" aria-hidden="true" />
+            </div>
           </div>
         </div>
       </div>
 
-      <span className="presentation-tick" data-corner="tl" aria-hidden="true" />
-      <span className="presentation-tick" data-corner="br" aria-hidden="true" />
+      {/* keystone crest */}
+      <VictoryCrest className="absolute top-0 left-1/2 h-[clamp(2.1rem,4.6vh,3.4rem)] w-[clamp(1.9rem,4.2vh,3.1rem)] -translate-x-1/2 -translate-y-[58%] drop-shadow-[0_0_14px_rgb(255_190_92/0.6)]" />
+      {/* plinth */}
+      <div className="absolute inset-x-[-5%] -bottom-[clamp(0.55rem,1.2vh,0.9rem)] h-[clamp(0.55rem,1.2vh,0.9rem)] rounded-[2px] bg-[linear-gradient(180deg,#f6d58c,#a8771f_55%,#5e400e)] shadow-[0_10px_30px_rgb(0_0_0/0.7),0_0_20px_rgb(214_150_47/0.35)]" aria-hidden="true" />
+      <div className="absolute inset-x-[8%] -bottom-[clamp(1.7rem,3.4vh,2.6rem)] h-[clamp(1rem,2vh,1.6rem)] rounded-[50%] bg-[radial-gradient(closest-side,rgb(255_196_102/0.45),transparent)] blur-md" aria-hidden="true" />
     </div>
   );
 }
 
-/** League lockup above the introduction; only where there is height for it. */
-function BrandLockup() {
+/** Tournament lockup above the introduction; only where there is height for it. */
+function BrandLockup({ brand }: { brand: PresentationBrand }) {
   return (
     <div className="mb-[3vh] hidden items-center gap-4 wide:[@media(min-height:600px)]:flex">
-      <Emblem className="h-[clamp(3rem,6.5vh,4.75rem)] w-[clamp(2.75rem,5.9vh,4.3rem)] drop-shadow-[0_0_20px_rgb(212_167_44/0.55)]" />
+      <VictoryCrest className="h-[clamp(3rem,6.5vh,4.75rem)] w-[clamp(2.75rem,5.9vh,4.3rem)] drop-shadow-[0_0_20px_rgb(212_167_44/0.55)]" />
       <div className="leading-tight">
-        <p className="text-[clamp(0.85rem,1.25vw,1.4rem)] font-black tracking-[0.2em] text-white">FERTILIZER PREMIER LEAGUE</p>
+        {brand.eyebrow && <p className="mb-1.5 text-[clamp(0.58rem,0.78vw,0.85rem)] font-bold tracking-[0.42em] text-gold">{brand.eyebrow}</p>}
+        <p className="text-[clamp(0.85rem,1.25vw,1.4rem)] font-black tracking-[0.2em] text-white">{brand.title.join(" ")}</p>
         <span className="mt-2 inline-flex rounded-full border border-gold/60 bg-gold/10 px-3 py-0.5 text-[clamp(0.6rem,0.8vw,0.9rem)] font-bold tracking-[0.3em] text-gold-light">
-          {site.seasonUpper}
+          {brand.season}
         </span>
       </div>
     </div>
@@ -349,7 +387,7 @@ function ChromeButton({
       aria-label={label}
       className={cn(
         "inline-flex h-11 items-center gap-2 rounded-xl border px-3 text-sm font-semibold tracking-wide backdrop-blur-md transition-[background-color,border-color,box-shadow,color] duration-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold sm:px-4 wide:h-[clamp(2.75rem,5vh,3.25rem)] [&_svg]:size-[1.1rem]",
-        tone === "default" && "border-white/15 bg-[#0a1020]/60 text-white/90 hover:border-gold/60 hover:text-white hover:shadow-[0_0_24px_-4px_rgb(212_167_44/0.55)]",
+        tone === "default" && "border-white/15 bg-[#130e08]/70 text-white/90 hover:border-gold/60 hover:text-white hover:shadow-[0_0_24px_-4px_rgb(212_167_44/0.55)]",
         tone === "gold" && "border-gold/80 bg-[linear-gradient(135deg,rgb(245_217_138/0.25),rgb(212_167_44/0.12))] text-gold-light shadow-[0_0_24px_-6px_rgb(212_167_44/0.7)] hover:border-gold-light hover:bg-gold/25 hover:shadow-[0_0_32px_-4px_rgb(212_167_44/0.9)]",
         tone === "quiet" && "border-white/10 bg-transparent text-white/55 hover:text-white",
       )}
@@ -384,7 +422,7 @@ function NavButton({
       disabled={disabled}
       aria-label={next ? "Next player" : "Previous player"}
       className={cn(
-        "group relative z-10 grid size-12 shrink-0 place-items-center rounded-full border border-gold/45 bg-[#0a1020]/55 text-gold-light backdrop-blur-md transition-[opacity,background-color,border-color,box-shadow,transform] duration-300 hover:border-gold hover:bg-gold/15 hover:shadow-[0_0_34px_-2px_rgb(212_167_44/0.75)] active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold disabled:pointer-events-none disabled:opacity-25",
+        "group relative z-10 grid size-12 shrink-0 place-items-center rounded-full border border-gold/45 bg-[#130e08]/65 text-gold-light backdrop-blur-md transition-[opacity,background-color,border-color,box-shadow,transform] duration-300 hover:border-gold hover:bg-gold/15 hover:shadow-[0_0_34px_-2px_rgb(212_167_44/0.75)] active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold disabled:pointer-events-none disabled:opacity-25",
         "wide:absolute wide:top-1/2 wide:size-[clamp(3.25rem,6.2vh,4.5rem)] wide:-translate-y-1/2",
         next ? "wide:right-[clamp(0.75rem,1.4vw,2rem)]" : "wide:left-[clamp(0.75rem,1.4vw,2rem)]",
         quiet && "border-white/20 bg-black/20 text-white/70",
