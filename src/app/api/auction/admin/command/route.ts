@@ -30,6 +30,17 @@ function parse(body: Record<string, unknown>): AuctionCommand | null {
         typeof body.idempotencyKey === "string"
         ? { type: "bid", playerId: body.playerId, teamId: body.teamId, amount: body.amount, idempotencyKey: body.idempotencyKey }
         : null;
+    case "manualBid":
+      return typeof body.playerId === "string" &&
+        ID.test(body.playerId) &&
+        typeof body.teamId === "string" &&
+        ID.test(body.teamId) &&
+        typeof body.amount === "number" &&
+        Number.isFinite(body.amount) &&
+        (body.expectedHighest === null || (typeof body.expectedHighest === "number" && Number.isSafeInteger(body.expectedHighest))) &&
+        typeof body.idempotencyKey === "string"
+        ? { type: "manualBid", playerId: body.playerId, teamId: body.teamId, amount: body.amount, expectedHighest: body.expectedHighest, idempotencyKey: body.idempotencyKey }
+        : null;
     case "undoBid":
       return typeof body.bidId === "string" && UUID.test(body.bidId) ? { type: "undoBid", bidId: body.bidId } : null;
     case "select":

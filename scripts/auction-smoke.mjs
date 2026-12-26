@@ -427,6 +427,101 @@ r = await operator.cmd({ type: "unsold", playerId: p5 });
 assert.equal(r.status, 200);
 ok("auctioneer pauses: bids and sales refused, a mistaken bid can still be undone; resumes");
 
+// ---- Manual bids --------------------------------------------------------------------------
+// A typed amount that may skip ladder steps; the same budget, reserve, quota, race, undo and audit rules as every bid.
+const pm = nextPlayer();
+const manual = (teamId, amount, expectedHighest, k = key()) => operator.cmd({ type: "manualBid", playerId: pm, teamId, amount, expectedHighest, idempotencyKey: k });
+assert.equal((await pub.cmd({ type: "manualBid", playerId: pm, teamId: T[1], amount: 500, expectedHighest: null, idempotencyKey: key() })).status, 401);
+assert.equal((await manual(T[1], 500, null)).data.code, "PLAYER_NOT_SELECTED");
+await operator.cmd({ type: "select", playerId: pm });
+for (const shape of [{ amount: "500", expectedHighest: null }, { amount: 500 }, { amount: 500, expectedHighest: "0" }, { amount: 500, expectedHighest: 0.5 }]) {
+  assert.equal((await operator.cmd({ type: "manualBid", playerId: pm, teamId: T[1], idempotencyKey: key(), ...shape })).status, 400, JSON.stringify(shape));
+}
+for (const [amount, code] of [
+  [0, "PRICE_BELOW_MINIMUM"],
+  [-500, "PRICE_BELOW_MINIMUM"],
+  [250.5, "PRICE_NOT_WHOLE"],
+  [525, "PRICE_NOT_ON_LADDER"],
+  [550, "PRICE_NOT_ON_LADDER"],
+  [750, "PRICE_NOT_ON_LADDER"],
+  [3400, "RESERVE_VIOLATION"],
+  [4600, "PRICE_ABOVE_MAXIMUM"],
+]) {
+  assert.equal((await manual(T[1], amount, null)).data.code, code, `₹${amount}`);
+}
+assert.equal((await manual(F, 300, null)).data.code, "TEAM_FULL");
+assert.equal((await manual(R, 200, null)).data.code, "RESERVE_VIOLATION", "after its ₹3,300 buy the team can bid at most ₹100");
+assert.equal((await manual(T[1], 500, 200)).data.code, "BID_CHANGED", "stale screen");
+ok("manual bids refused: logged out (401), player not on screen, bad shapes (400), ₹0, negative, ₹250.50, ₹525 / ₹550 / ₹750 (off the ladder), reserve, maximum, full team, stale screen");
+
+r = await manual(T[1], 250, null);
+assert.equal(r.status, 200, JSON.stringify(r.data));
+assert.deepEqual([r.data.snapshot.bidding.highest.teamId, r.data.snapshot.bidding.highest.amount, r.data.snapshot.bidding.nextAmount], [T[1], 250, 300]);
+await live.next((m) => m.snapshot?.bidding?.highest?.amount === 250);
+assert.equal((await manual(T[1], 500, 250)).data.code, "ALREADY_LEADING");
+assert.equal((await manual(T[2], 250, 250)).data.code, "BID_TOO_LOW");
+assert.equal((await manual(T[2], 200, 250)).data.code, "BID_TOO_LOW");
+r = await manual(T[2], 500, 250);
+assert.equal(r.status, 200, JSON.stringify(r.data));
+r = await manual(T[4], 1000, 500);
+assert.equal(r.status, 200, JSON.stringify(r.data));
+assert.equal(r.data.snapshot.bidding.nextAmount, 1100);
+await live.next((m) => m.snapshot?.bidding?.highest?.amount === 1000);
+ok("manual bids accepted: opening ₹250 (skipping ₹100–₹200), then ₹500 and ₹1,000 by other teams; the leader cannot raise itself; screens updated");
+
+const mk = key();
+const [m1, m2] = await Promise.all([manual(T[0], 1200, 1000, mk), manual(T[0], 1200, 1000, mk)]);
+assert.ok(m1.status === 200 && m2.status === 200, JSON.stringify([m1.data, m2.data]));
+assert.equal([m1, m2].filter((x) => x.data.duplicate).length, 1);
+assert.equal(m1.data.bidId, m2.data.bidId);
+assert.equal((await state()).bidding.bids.filter((b) => b.amount === 1200).length, 1);
+ok("double-click on a manual bid → recorded once");
+
+const race = await Promise.all([manual(T[1], 1500, 1200), manual(T[2], 1300, 1200)]);
+assert.equal(race.filter((x) => x.status === 200).length, 1, "exactly one of two simultaneous manual bids");
+assert.ok(race.every((x) => x.status === 200 || ["BID_CHANGED", "STATE_CHANGED"].includes(x.data.code)), JSON.stringify(race.map((x) => x.data.code)));
+const raceWinner = race.find((x) => x.status === 200).data.snapshot.bidding.highest;
+s = await state();
+assert.deepEqual([s.bidding.highest.teamId, s.bidding.highest.amount], [raceWinner.teamId, raceWinner.amount]);
+ok(`two simultaneous manual bids against the same ₹1,200 → only ${raceWinner.amount === 1500 ? "₹1,500" : "₹1,300"} accepted; the other refused (the bid had moved on)`);
+
+const autoAmount = s.bidding.nextAmount;
+r = await operator.cmd({ type: "bid", playerId: pm, teamId: T[4], amount: autoAmount, idempotencyKey: key() });
+assert.equal(r.status, 200, JSON.stringify(r.data));
+assert.equal((await operator.cmd({ type: "bid", playerId: pm, teamId: T[0], amount: r.data.snapshot.bidding.nextAmount, idempotencyKey: `manual-${key()}` })).data.code, "BAD_REQUEST");
+const mine = (await admin.http("/api/auction/admin/detail")).data.bids.filter((b) => b.playerId === pm);
+assert.deepEqual(mine.filter((b) => b.method === "LADDER").map((b) => b.amount), [autoAmount]);
+assert.deepEqual(mine.filter((b) => b.method === "MANUAL").map((b) => b.amount).sort((a, b) => a - b), [250, 500, 1000, 1200, raceWinner.amount]);
+assert.ok(mine.every((b) => b.adminId === operator.name && b.at && b.teamId));
+ok("ladder bidding unchanged after manual bids; audit log marks each bid MANUAL or LADDER with admin, team and time; a ladder bid cannot pose as manual");
+
+r = await operator.cmd({ type: "undoBid", bidId: r.data.snapshot.bidding.highest.bidId });
+assert.deepEqual([r.data.snapshot.bidding.highest.teamId, r.data.snapshot.bidding.highest.amount], [raceWinner.teamId, raceWinner.amount]);
+r = await operator.cmd({ type: "undoBid", bidId: r.data.snapshot.bidding.highest.bidId });
+assert.deepEqual([r.data.snapshot.bidding.highest.teamId, r.data.snapshot.bidding.highest.amount, r.data.snapshot.bidding.nextAmount], [T[0], 1200, 1300]);
+ok("undo last bid works for both: the ladder bid, then the manual race winner, are taken back; ₹1,200 (manual) leads again");
+
+r = await manual(T[1], 1500, 1200);
+assert.equal(r.status, 200, JSON.stringify(r.data));
+r = await sell(operator, r.data.snapshot);
+assert.equal(r.status, 200, JSON.stringify(r.data));
+s = r.data.snapshot;
+const mb = s.teams.find((t) => t.id === T[1]);
+assert.deepEqual([mb.spent, mb.remaining, mb.purchased, mb.slotsLeft], [1500, 3000, 1, 12]);
+assert.equal(s.players.find((p) => p.id === pm).price, 1500);
+await live.next((m) => m.snapshot?.lastEvent?.type === "PLAYER_SOLD" && m.snapshot.lastEvent.amount === 1500);
+assert.equal((await manual(T[2], 1600, 1500)).data.code, "PLAYER_ALREADY_SOLD");
+await verifyLedger("manual bids");
+ok("SOLD at the manual bid ₹1,500: purse ₹3,000, 1/13, ledger consistent, screens notified; no bids on a sold player");
+
+const pq = nextPlayer();
+await operator.cmd({ type: "select", playerId: pq });
+await operator.cmd({ type: "pause" });
+assert.equal((await operator.cmd({ type: "manualBid", playerId: pq, teamId: T[1], amount: 500, expectedHighest: null, idempotencyKey: key() })).data.code, "AUCTION_NOT_ACTIVE");
+await operator.cmd({ type: "resume" });
+assert.equal((await operator.cmd({ type: "unsold", playerId: pq })).status, 200);
+ok("manual bids refused while the auction is paused");
+
 // ---- Super-admin corrections --------------------------------------------------------------
 const saleP4 = (await admin.http("/api/auction/admin/detail")).data.sales.find((x) => x.playerId === p4 && !x.reversedAt);
 const correct = (price, teamId = S2, reason = "Auctioneer confirmed the final bid", k = key()) => admin.cmd({ type: "correct", saleId: saleP4.saleId, teamId, price, reason, idempotencyKey: k });

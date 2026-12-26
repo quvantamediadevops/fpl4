@@ -5,6 +5,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   checkBid,
+  checkManualBid,
   checkCompletion,
   checkCorrection,
   checkSale,
@@ -23,6 +24,7 @@ import {
   type AuctionRules,
   type BidCheckInput,
   type CorrectionCheckInput,
+  type ManualBidCheckInput,
   type SaleCheckInput,
 } from "../src/auction/rules.ts";
 import { REQUEST_ID, RESET_PHRASE, phraseMatches, resetEnvironment, superAdminNames } from "../src/auction/reset.ts";
@@ -212,6 +214,59 @@ test("bids need a running auction, the player on screen and open bidding", () =>
   assert.equal(checkBid(bid({ player: null })), "PLAYER_NOT_FOUND");
   assert.equal(checkBid(bid({ team: null })), "TEAM_NOT_FOUND");
   assert.equal(checkBid(bid({ player: { id: "p1", status: "UNSOLD", basePrice: 100 } })), null, "unsold players return in a later round");
+});
+
+// ---- Manual bids (a typed amount; may skip ladder steps) -----------------------------
+
+const at200 = { teamId: "royal-boyzz", amount: 200 };
+const manual = (over: Partial<ManualBidCheckInput> = {}): ManualBidCheckInput => ({ ...bid({ highest: at200 }), expectedHighest: 200, amount: 500, ...over });
+
+test("manual bid: any ladder step from the next bid up to the team's maximum", () => {
+  for (const amount of [250, 300, 400, 500, 600, 700, 800, 1000, 2000, 3300]) assert.equal(checkManualBid(manual({ amount })), null, `₹${amount} over ₹200`);
+  assert.equal(checkManualBid(manual({ highest: null, expectedHighest: null, amount: 100 })), null, "opening at the base price");
+  assert.equal(checkManualBid(manual({ highest: null, expectedHighest: null, amount: 500 })), null, "opening above the base price");
+  // A different team may top a manual bid with a higher one.
+  assert.equal(checkManualBid(manual({ highest: { teamId: "star-xi", amount: 500 }, expectedHighest: 500, teamId: "bajrang-monks", amount: 1000 })), null);
+});
+
+test("manual bid: amounts off the configured ladder are refused (above ₹500 the steps are ₹100)", () => {
+  for (const amount of [525, 550, 750, 1250, 3350]) assert.equal(checkManualBid(manual({ amount })), "PRICE_NOT_ON_LADDER", `₹${amount}`);
+});
+
+test("manual bid: zero, negative, fractional, too low or equal amounts are refused", () => {
+  assert.equal(checkManualBid(manual({ amount: 0 })), "PRICE_BELOW_MINIMUM");
+  assert.equal(checkManualBid(manual({ amount: -500 })), "PRICE_BELOW_MINIMUM");
+  assert.equal(checkManualBid(manual({ amount: 500.5 })), "PRICE_NOT_WHOLE");
+  assert.equal(checkManualBid(manual({ amount: Number.NaN })), "PRICE_NOT_WHOLE");
+  assert.equal(checkManualBid(manual({ amount: 200 })), "BID_TOO_LOW", "equal to the highest bid");
+  assert.equal(checkManualBid(manual({ amount: 150 })), "BID_TOO_LOW", "below the highest bid");
+});
+
+test("manual bid: budget, reserve, maximum and quota are the same as for every bid", () => {
+  assert.equal(checkManualBid(manual({ amount: 3400 })), "RESERVE_VIOLATION", "a fresh team can bid at most ₹3,300");
+  assert.equal(checkManualBid(manual({ amount: 4600 })), "PRICE_ABOVE_MAXIMUM");
+  assert.equal(checkManualBid(manual({ team: team(3000, 5), amount: 900 })), "RESERVE_VIOLATION", "₹1,500 left with 8 slots: ₹800 at most");
+  assert.equal(checkManualBid(manual({ team: team(3000, 5), amount: 800 })), null);
+  assert.equal(checkManualBid(manual({ team: team(3400, 12), amount: 1200 })), "INSUFFICIENT_BUDGET");
+  assert.equal(checkManualBid(manual({ team: team(1300, 13), amount: 300 })), "TEAM_FULL");
+});
+
+test("manual bid: refused once the bidding has moved on, by the leader, or outside an open lot", () => {
+  assert.equal(checkManualBid(manual({ expectedHighest: 150 })), "BID_CHANGED", "stale view: the highest bid is now ₹200");
+  assert.equal(checkManualBid(manual({ expectedHighest: null })), "BID_CHANGED", "a bid arrived since the operator looked");
+  assert.equal(checkManualBid(manual({ highest: null, expectedHighest: 200 })), "BID_CHANGED", "the bid was undone since");
+  assert.equal(checkManualBid(manual({ teamId: "royal-boyzz" })), "ALREADY_LEADING");
+  assert.equal(checkManualBid(manual({ status: "NOT_STARTED" })), "AUCTION_NOT_ACTIVE");
+  assert.equal(checkManualBid(manual({ status: "PAUSED" })), "AUCTION_NOT_ACTIVE");
+  assert.equal(checkManualBid(manual({ player: { id: "p1", status: "SOLD", basePrice: 100 } })), "PLAYER_ALREADY_SOLD");
+  assert.equal(checkManualBid(manual({ currentPlayerId: "p2" })), "PLAYER_NOT_SELECTED");
+  assert.equal(checkManualBid(manual({ lotOpen: false })), "BIDDING_CLOSED");
+  assert.equal(checkManualBid(manual({ team: null })), "TEAM_NOT_FOUND");
+});
+
+test("ladder bids are unchanged: still exactly the next step", () => {
+  assert.equal(checkBid(bid({ highest: at200, amount: 250 })), null);
+  assert.equal(checkBid(bid({ highest: at200, amount: 500 })), "BID_CHANGED", "only a manual bid may skip steps");
 });
 
 // ---- Sale, unsold, moving on ---------------------------------------------------------
