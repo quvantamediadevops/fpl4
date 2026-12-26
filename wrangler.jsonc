@@ -45,5 +45,34 @@
 	},
 	"observability": {
 		"enabled": true
+	},
+	// Worker Previews (`npx wrangler preview`; Workers Builds runs it for every branch except main).
+	// A Preview inherits none of the settings above. Cloudflare gives each Preview its own, empty
+	// AuctionRoom Durable Object; D1 and KV point at preview-only resources, never the production ones
+	// (check:deploy enforces this). Preview secrets are separate: npx wrangler preview base-config secret put NAME
+	"previews": {
+		"vars": {
+			"GOOGLE_SHEETS_SHEET_GID": "1030626861",
+			"GOOGLE_SHEETS_CACHE_SECONDS": "300",
+			"PLAYER_PHOTOS": "on"
+		},
+		"kv_namespaces": [
+			{
+				// Preview-only namespace "fpl4-preview-cache".
+				"binding": "NEXT_INC_CACHE_KV",
+				"id": "c4539c403d624665aa42d0867240e2cc"
+			}
+		],
+		"d1_databases": [
+			{
+				// Preview-only database, shared by all Previews. Migrations: wrangler.preview-migrations.jsonc
+				"binding": "AUCTION_DB",
+				"database_name": "fpl-auction-preview",
+				"database_id": "92d5e8cb-f775-403d-9dd4-166633134658"
+			}
+		],
+		"durable_objects": {
+			"bindings": [{ "name": "AUCTION_ROOM", "class_name": "AuctionRoom" }]
+		}
 	}
 }

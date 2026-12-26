@@ -216,10 +216,33 @@ Production is Git-connected: Worker **`fpl4`** ← `quvantamediadevops/fpl4`, br
 |---|---|
 | Build command | `npx opennextjs-cloudflare build` |
 | Deploy command | `npx opennextjs-cloudflare deploy` |
+| Non-production branch deploy command | `npx wrangler preview` (see Worker Previews below) |
 | Build variable | `NEXT_PUBLIC_SITE_URL` = production URL |
 | Runtime variables / secrets | Google Sheets and Victory Cup sheet values (dashboard), `AUCTION_ADMINS`, `AUCTION_SESSION_SECRET`, `AUCTION_SUPER_ADMINS` |
 
 Before the first push: `git init`, then confirm `git status` does not list `.env.local`, `.dev.vars` or any `*.json` key file (all are git-ignored). **A push to `main` deploys.** Apply any new D1 migration to production first.
+
+### Worker Previews (every branch except `main`)
+
+Workers Builds deploys other branches with `npx wrangler preview`. A Preview gets its own URL and uses only the `previews` block in `wrangler.jsonc`, never the production settings:
+
+| Production | Preview |
+|---|---|
+| D1 `fpl-auction` | D1 `fpl-auction-preview`, shared by all Previews |
+| KV namespace bound as `NEXT_INC_CACHE_KV` | preview-only namespace `fpl4-preview-cache` |
+| `AuctionRoom` Durable Object | a new, empty `AuctionRoom` for every Preview (automatic) |
+| dashboard variables and secrets | the three plain variables in `previews.vars`; secrets only if added for Previews |
+
+`check:deploy` fails if the `previews` block points at the production database or namespace. One-time setup:
+
+```bash
+CI=1 npx wrangler d1 create fpl-auction-preview --location apac   # CI=1: Wrangler does not edit wrangler.jsonc
+CI=1 npx wrangler kv namespace create fpl4-preview-cache
+# put both ids into previews in wrangler.jsonc and into wrangler.preview-migrations.jsonc, then:
+npx wrangler d1 migrations apply PREVIEW_DB --remote --config wrangler.preview-migrations.jsonc
+```
+
+Apply every new migration to the Preview database with the last command as well. Secrets are never copied to Previews: without them a Preview shows the "being set up" pages and nobody can sign in to its control room. To test with data, add Preview-only values with `npx wrangler preview base-config secret put NAME` (typed at the prompt): the Google Sheets and Victory Cup sheet settings, and Preview-only `AUCTION_ADMINS`, `AUCTION_SESSION_SECRET` and `AUCTION_SUPER_ADMINS`. Preview URLs on workers.dev are public (sent with `noindex`); put them behind Cloudflare Access if needed. Remove one with `npx wrangler preview delete --name <branch>`.
 
 ### Limits and caching
 
