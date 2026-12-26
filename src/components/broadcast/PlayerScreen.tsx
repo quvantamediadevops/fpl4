@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { AuctionEventView, AuctionPlayerView, AuctionSnapshot, AuctionTeamView } from "@/auction/types";
 import { IconPhoto, TONE_BAR, TONE_TEXT, TeamLogo, budgetTone, inr, roleText } from "@/components/auction/bits";
 import { PlayerPhoto } from "@/components/players/PlayerPhoto";
+import { DesignerCredit } from "@/components/victory-cup/DesignerCredit";
 import { VictoryCrest } from "@/components/victory-cup/VictoryCrest";
 import { useFitText } from "@/components/presentation/useFitText";
 import { cn } from "@/lib/utils";
@@ -27,7 +28,7 @@ function phase(s: AuctionSnapshot, current: AuctionPlayerView | null) {
 
 export function PlayerScreen() {
   return (
-    <BroadcastShell eyebrow="LIVE AUCTION" title="Player presentation" backdrop="stadium" sub={(s) => <PhaseLine s={s} />}>
+    <BroadcastShell eyebrow="LIVE AUCTION" title="Player presentation" backdrop="victory" sub={(s) => <PhaseLine s={s} />}>
       {(s) => <PlayerScreenBody s={s} />}
     </BroadcastShell>
   );
@@ -67,6 +68,7 @@ function PlayerScreenBody({ s }: { s: AuctionSnapshot }) {
       </div>
 
       <BudgetStrip s={s} changes={changes} />
+      <DesignerCredit className="pb-[max(clamp(0.45rem,1.1vh,0.9rem),env(safe-area-inset-bottom))]" />
 
       <AnimatePresence>
         {overlay && <ResultOverlay key={overlay.id} event={overlay} player={players.get(overlay.playerId ?? "")} team={teams.get(overlay.teamId ?? "")} />}
@@ -127,8 +129,8 @@ function Stage({ s, current, teams }: { s: AuctionSnapshot; current: AuctionPlay
             )}
           >
             <div className="presentation-chamfer h-full w-full bg-[linear-gradient(155deg,#fdf0c4_0%,#e0b544_22%,#8a6612_50%,#d4a72c_75%,#fbe7a8_100%)] p-[var(--rim)]">
-              <div className="presentation-chamfer-inner relative h-full w-full overflow-hidden bg-[#0b1220]">
-                <PlayerPhoto src={current.photo} name={current.name} sizes="(min-width: 1024px) 34vw, 78vw" priority stage framing={current.framing} />
+              <div className="presentation-chamfer-inner relative h-full w-full overflow-hidden bg-[#100c08]">
+                <PlayerPhoto src={current.photo} name={current.name} sizes="(min-width: 1024px) 34vw, 78vw" priority stage tone="amber" framing={current.framing} />
               </div>
             </div>
           </div>
@@ -330,7 +332,7 @@ function RecentPurchases({ s, players, teams }: { s: AuctionSnapshot; players: M
                   className="flex min-h-0 min-w-0 items-center gap-3 rounded-xl px-[clamp(0.5rem,0.7vw,0.8rem)] py-[clamp(0.25rem,0.6vh,0.5rem)]"
                 >
                   <span className="relative aspect-square h-[clamp(2.2rem,4.6vh,3.2rem)] shrink-0 overflow-hidden rounded-lg ring-1 ring-white/10">
-                    <PlayerPhoto src={p?.photo ?? null} name={p?.name ?? ""} sizes="64px" stage framing={p?.framing} zoom={false} />
+                    <PlayerPhoto src={p?.photo ?? null} name={p?.name ?? ""} sizes="64px" stage tone="amber" framing={p?.framing} zoom={false} />
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="block truncate font-display text-[clamp(1rem,1.25vw,1.45rem)] leading-tight font-bold uppercase">{p?.name}</span>
@@ -374,7 +376,7 @@ function IconPlayers({ s }: { s: AuctionSnapshot }) {
 function BudgetStrip({ s, changes }: { s: AuctionSnapshot; changes: Changes }) {
   const ppt = s.rules.playersPerTeam;
   return (
-    <section aria-label="Team budgets" className={cn("relative z-10 shrink-0 pb-[clamp(0.75rem,1.8vh,1.5rem)]", PAD)}>
+    <section aria-label="Team budgets" className={cn("relative z-10 shrink-0 pb-[clamp(0.45rem,1.1vh,0.9rem)]", PAD)}>
       <ul className="grid grid-cols-2 gap-[clamp(0.4rem,0.6vw,0.8rem)] sm:grid-cols-4 fit:grid-cols-8">
         {s.teams.map((t) => {
           const tone = budgetTone(t);
@@ -424,7 +426,7 @@ function ResultOverlay({ event, player, team }: { event: AuctionEventView; playe
   const name = player?.name ?? "";
   return (
     <m.div
-      className="fixed inset-0 z-50 grid place-items-center bg-[#03050b]/88 backdrop-blur-md"
+      className="fixed inset-0 z-50 grid place-items-center bg-[#050405]/88 backdrop-blur-md"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0, transition: { duration: 0.5 } }}
@@ -449,8 +451,8 @@ function ResultOverlay({ event, player, team }: { event: AuctionEventView; playe
           className="presentation-frame relative aspect-[9/10] h-[min(46vh,70vw)] shrink-0"
         >
           <div className={cn("presentation-chamfer h-full w-full p-[var(--rim)]", sold ? "bg-[linear-gradient(155deg,#fdf0c4,#e0b544_22%,#8a6612_50%,#d4a72c_75%,#fbe7a8)]" : "bg-[linear-gradient(155deg,#cbd5e1,#64748b_50%,#cbd5e1)]")}>
-            <div className={cn("presentation-chamfer-inner relative h-full w-full overflow-hidden bg-[#0b1220]", !sold && "grayscale-[60%]")}>
-              <PlayerPhoto src={player?.photo ?? null} name={name} sizes="(min-width: 1024px) 30vw, 70vw" stage framing={player?.framing} />
+            <div className={cn("presentation-chamfer-inner relative h-full w-full overflow-hidden bg-[#100c08]", !sold && "grayscale-[60%]")}>
+              <PlayerPhoto src={player?.photo ?? null} name={name} sizes="(min-width: 1024px) 30vw, 70vw" stage tone="amber" framing={player?.framing} />
             </div>
           </div>
         </m.div>

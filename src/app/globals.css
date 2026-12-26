@@ -161,6 +161,10 @@ body:has([data-presentation]) {
   .bc-panel {
     @apply relative rounded-2xl border border-white/[0.08] bg-[linear-gradient(180deg,rgb(18_27_50/0.80),rgb(7_11_23/0.86))] shadow-[inset_0_1px_0_rgb(255_255_255/0.06),0_28px_60px_-30px_rgb(0_0_0/0.9)] backdrop-blur-md;
   }
+  /* On the Victory Cup stadium (live presenter): warm black glass with a gold hairline, as on the player introduction. */
+  [data-backdrop="victory"] .bc-panel {
+    @apply border-gold/[0.18] bg-[linear-gradient(180deg,rgb(28_21_11/0.80),rgb(9_7_4/0.88))] shadow-[inset_0_1px_0_rgb(245_217_138/0.08),0_28px_60px_-30px_rgb(0_0_0/0.9)];
+  }
   .bc-eyebrow {
     @apply text-[clamp(0.62rem,0.72vw,0.85rem)] font-extrabold tracking-[0.32em] text-gold-light;
   }

@@ -2,12 +2,12 @@
 
 import { AnimatePresence, m, useReducedMotion, type Variants } from "motion/react";
 import { ChevronLeft, ChevronRight, List, Maximize, Minimize, Search } from "lucide-react";
-import { InstagramGlyph } from "@/components/icons/InstagramGlyph";
 import { useCallback, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { PlayerPhoto } from "@/components/players/PlayerPhoto";
 import { cn } from "@/lib/utils";
 import { PresentationPlayerList } from "./PresentationPlayerList";
 import { PresentationSearch } from "./PresentationSearch";
+import { DesignerCredit } from "@/components/victory-cup/DesignerCredit";
 import { VictoryBackdrop } from "@/components/victory-cup/VictoryBackdrop";
 import { VictoryCrest } from "@/components/victory-cup/VictoryCrest";
 import { padPosition } from "./shared";
@@ -277,7 +277,7 @@ export function PlayerPresentation({
         <NavButton direction="next" disabled={index === total - 1} quiet={isFullscreen} hidden={idle} onClick={() => goTo(index + 1)} />
       </footer>
 
-      <CreatorCredit />
+      <DesignerCredit className="pb-[max(clamp(0.6rem,1.8vh,1.6rem),env(safe-area-inset-bottom))]" />
 
       <p className="sr-only" aria-live="polite">
         {`${player.name}${player.role ? `, ${player.role.toLowerCase()}` : ""}. Player ${index + 1} of ${total}.`}
@@ -338,32 +338,6 @@ function PhotoFrame({ player, direction, isFullscreen }: { player: PresentationP
       {/* plinth */}
       <div className="absolute inset-x-[-5%] -bottom-[clamp(0.55rem,1.2vh,0.9rem)] h-[clamp(0.55rem,1.2vh,0.9rem)] rounded-[2px] bg-[linear-gradient(180deg,#f6d58c,#a8771f_55%,#5e400e)] shadow-[0_10px_30px_rgb(0_0_0/0.7),0_0_20px_rgb(214_150_47/0.35)]" aria-hidden="true" />
       <div className="absolute inset-x-[8%] -bottom-[clamp(1.7rem,3.4vh,2.6rem)] h-[clamp(1rem,2vh,1.6rem)] rounded-[50%] bg-[radial-gradient(closest-side,rgb(255_196_102/0.45),transparent)] blur-md" aria-hidden="true" />
-    </div>
-  );
-}
-
-const CREATOR = { name: "Deepti Ranjan", handle: "ideeptiranjan", url: "https://instagram.com/ideeptiranjan" } as const;
-
-/** Creator signature under the navigation: quiet, always visible, never over the stage. */
-function CreatorCredit() {
-  return (
-    <div className="relative z-10 flex shrink-0 flex-col items-center gap-[0.2rem] px-4 pb-[max(clamp(0.6rem,1.8vh,1.6rem),env(safe-area-inset-bottom))] text-[clamp(0.66rem,0.78vw,0.85rem)] leading-tight">
-      {/* edgeless shade so pitch lines in the artwork never run through the signature */}
-      <span className="pointer-events-none absolute inset-x-0 top-[-0.9rem] bottom-[-0.2rem] mx-auto w-[min(24rem,92vw)] bg-[radial-gradient(50%_50%_at_50%_42%,rgb(6_5_4/0.97)_0%,rgb(6_5_4/0.9)_55%,rgb(6_5_4/0.5)_80%,transparent_100%)]" aria-hidden="true" />
-      <p className="relative font-medium tracking-[0.14em] text-[#e9dcc0]/55">
-        Made by <span className="text-gold-light/85">{CREATOR.name}</span>
-      </p>
-      {/* small text, but the invisible ::after extends the tap area to a comfortable touch target */}
-      <a
-        href={CREATOR.url}
-        target="_blank"
-        rel="noopener noreferrer"
-        aria-label={`${CREATOR.name} on Instagram, @${CREATOR.handle} (opens in a new tab)`}
-        className="group relative inline-flex items-center gap-1.5 rounded-sm px-1 font-semibold after:absolute after:-inset-x-2 after:-inset-y-2.5 after:content-[''] tracking-[0.06em] text-gold/80 transition-colors duration-300 hover:text-gold-light focus-visible:text-gold-light focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold"
-      >
-        <InstagramGlyph className="size-[1.05em] shrink-0 opacity-85 transition-opacity group-hover:opacity-100" />
-        <span className="underline decoration-gold/30 underline-offset-[3px] transition-colors group-hover:decoration-gold-light">@{CREATOR.handle}</span>
-      </a>
     </div>
   );
 }

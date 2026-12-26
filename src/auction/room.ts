@@ -328,7 +328,8 @@ export class AuctionRoom {
       const icon = icons.get(t.id) ?? (cfg && !dbTeams.length ? { name: cfg.icon } : null);
       return {
         id: t.id,
-        name: t.name,
+        // Display names follow the tournament config; the database keeps the name the pool was loaded with.
+        name: cfg?.name ?? t.name,
         short: cfg?.short ?? t.name,
         monogram: cfg?.monogram ?? t.name.slice(0, 3),
         logo: cfg?.logo ?? "",

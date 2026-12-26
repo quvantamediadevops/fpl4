@@ -15,9 +15,9 @@
     "cf-typegen": "wrangler types --env-interface CloudflareEnv cloudflare-env.d.ts",
     "check:deploy": "node --env-file-if-exists=.env.production scripts/check-deploy.mjs",
     "check:photos": "node --env-file=.env.local --experimental-strip-types scripts/check-photos.ts",
-    "check:victory-cup": "node --env-file-if-exists=.env.local --experimental-transform-types --no-warnings --import ./scripts/lib/register-ts.mjs scripts/check-victory-cup.ts",
-    "test:victory-cup": "node --experimental-transform-types --no-warnings --import ./scripts/lib/register-ts.mjs --test scripts/victory-cup.test.ts",
-    "test:auction": "node --experimental-transform-types --no-warnings --import ./scripts/lib/register-ts.mjs --test scripts/auction-rules.test.ts",
+    "check:victory-cup": "node --env-file-if-exists=.env.local --no-warnings --import ./scripts/lib/register-ts.mjs scripts/check-victory-cup.ts",
+    "test:victory-cup": "node --no-warnings --import ./scripts/lib/register-ts.mjs --test scripts/victory-cup.test.ts",
+    "test:auction": "node --no-warnings --import ./scripts/lib/register-ts.mjs --test scripts/auction-rules.test.ts",
     "auction:local": "wrangler d1 migrations apply AUCTION_DB --local && opennextjs-cloudflare build && opennextjs-cloudflare preview",
     "auction:local-admin": "node scripts/auction-admin.mjs --local"
   },

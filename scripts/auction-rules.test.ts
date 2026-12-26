@@ -67,7 +67,7 @@ test("teams, owners, co-owners and icons exactly as supplied", () => {
     ["royal-boyzz", "ROYAL BOYZZ", "Durga", "Raja", "Sushant Sinku"],
     ["maa-tarini-cricket-team", "MAA TARINI CRICKET TEAM", "Suresh", undefined, "Vijay"],
     ["omm-sai-ram", "OMM SAI RAM", "Dhiraj", undefined, "AJU"],
-    ["champions-cricket-team", "CHAMPIONS CRICKET TEAM", "Silu", "Raja", "RAJA (Soubhagya)"],
+    ["champions-cricket-team", "CHAMPION IG CLUB", "Silu", "Raja", "RAJA (Soubhagya)"],
   ];
   assert.deepEqual(
     teams.map((t) => [t.slug, t.name, t.owner, t.coOwner, t.icon]),

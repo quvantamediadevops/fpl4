@@ -8,8 +8,8 @@ import { holdsOtherTournament } from "@/auction/tournament";
 import type { AuctionSnapshot } from "@/auction/types";
 import { StatusPill } from "@/components/auction/bits";
 import type { Connection } from "@/components/auction/useAuctionLive";
+import { VictoryBackdrop } from "@/components/victory-cup/VictoryBackdrop";
 import { VictoryCrest } from "@/components/victory-cup/VictoryCrest";
-import { StadiumBackdrop } from "@/components/presentation/StadiumBackdrop";
 import { cn } from "@/lib/utils";
 import { ArenaBackdrop } from "./ArenaBackdrop";
 import { useLive } from "./LiveProvider";
@@ -111,7 +111,8 @@ export function BroadcastShell({
   title: string;
   /** Live figures shown in the header beside the screen tabs. */
   sub?: (snapshot: AuctionSnapshot) => ReactNode;
-  backdrop?: "stadium" | "arena";
+  /** "victory": the player introduction's black-and-gold stadium (live presenter); "arena": navy, for data screens. */
+  backdrop?: "victory" | "arena";
   children: (snapshot: AuctionSnapshot) => ReactNode;
 }) {
   const { snapshot, connection } = useLive();
@@ -125,9 +126,18 @@ export function BroadcastShell({
   return (
     <div
       data-standalone
+      data-backdrop={backdrop}
       className={cn("fixed inset-0 flex flex-col overflow-x-hidden overflow-y-auto text-white antialiased fit:overflow-hidden", idle && "cursor-none")}
     >
-      {backdrop === "stadium" ? <StadiumBackdrop /> : <ArenaBackdrop />}
+      {backdrop === "victory" ? (
+        <>
+          <VictoryBackdrop />
+          {/* the artwork's floodlight bank runs behind the header: dim it so the live figures stay readable */}
+          <div className="pointer-events-none absolute inset-x-0 top-0 h-[42vh] bg-[linear-gradient(180deg,rgb(5_4_5/0.92),rgb(5_4_5/0.8)_45%,transparent)] fit:h-[26vh]" aria-hidden="true" />
+        </>
+      ) : (
+        <ArenaBackdrop />
+      )}
 
       <header className="relative z-20 flex shrink-0 flex-wrap items-center gap-x-[clamp(1rem,1.6vw,2rem)] gap-y-3 px-[clamp(1rem,2.2vw,3rem)] pt-[clamp(0.75rem,1.8vh,1.5rem)]">
         <div className="flex min-w-0 items-center gap-3">

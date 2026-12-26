@@ -84,9 +84,11 @@ export const teams: Team[] = [
   },
   {
     number: 8,
+    // Renamed from CHAMPIONS CRICKET TEAM. The slug, monogram and logo file keep the original name:
+    // the slug is the team's ID in the auction database (bids, sales, icon player).
     slug: "champions-cricket-team",
-    name: "CHAMPIONS CRICKET TEAM",
-    short: "CHAMPIONS",
+    name: "CHAMPION IG CLUB",
+    short: "CHAMPION IG",
     owner: "Silu",
     coOwner: "Raja",
     icon: "RAJA (Soubhagya)",
