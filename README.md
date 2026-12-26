@@ -274,6 +274,7 @@ Admin accounts: `node scripts/auction-admin.mjs <name> [<name> …]` prints each
 1. A super admin signs in at `/auction/admin`, presses **Load Victory Cup pool** (copies the players from the Victory Cup sheet; refused unless there are exactly 8 × 13 = 104), checks the icons, then **Start auction**. Icons come from the team configuration and are never part of the pool.
 2. Open `/auction/player-presentation` on the big screen and press **F** (fullscreen). Switch to the squads (**2**) or summary (**3**) at any time. Each team's live page is `/teams/<team>`.
 3. Per player: select (the round opens at ₹100) → choose the bidding team → **Confirm bid** for each bid called in the room (the amount is always the next ladder step; teams that cannot afford it or have 13 players are blocked) → **SOLD** to the highest bidder at the highest bid, or **Unsold** if nobody bid. **Undo last bid** retracts only the latest bid. Unsold players can be selected again later for a second round.
+   When a bid jumps (₹200 → ₹500), type it under **Manual bid** for the selected team and confirm it in the dialog. Any ladder step from the next bid up to the team's maximum is accepted (₹250, ₹500, ₹600, ₹1,000 …; ₹525 or ₹750 are not steps); budget, reserve, quota and undo work as for every bid, and the audit log marks it MANUAL. If another bid lands first, it is refused and nothing is recorded.
 4. Mistakes after a sale (super admin): **Correct / Undo** under **Recent Sales** (or in **Auction History & Corrections**), with a mandatory reason. The original sale is reversed and a corrected sale recorded in one transaction; nothing is ever deleted.
 5. **Complete** succeeds only when every team has 13 auction players. A super admin can close the auction early with a written reason, as long as no bids are pending on the current player. Then download the CSV or print the team report.
 
@@ -291,8 +292,8 @@ Admin accounts: `node scripts/auction-admin.mjs <name> [<name> …]` prints each
 - Local accounts: `npm run auction:local-admin -- <name> --super` asks for a password you choose (typed twice, never shown), stores only its hash in `.dev.vars` (gitignored, local preview only) and keeps the other local accounts; leave out `--super` for an auctioneer. Restart the local preview afterwards. The local preview never sees the production accounts (the `AUCTION_ADMINS` Worker secret), so local and production passwords are independent.
 
 **Tests**
-- `npm run test:auction`: rule tests (configuration, bid ladder, budget reserve, quotas, sales, corrections, reset).
-- `node scripts/auction-smoke.mjs`: bidding, sales, unsold, re-auction, permissions and races against a local preview only (refuses non-local URLs); `AUCTION_FULL=1` runs a complete 104-player auction. Needs a freshly migrated local database (`npx wrangler d1 migrations apply AUCTION_DB --local`) and `VICTORY_CUP_TEST_FIXTURE=104` in `.dev.vars`.
+- `npm run test:auction`: rule tests (configuration, bid ladder, manual bids, budget reserve, quotas, sales, corrections, reset).
+- `node scripts/auction-smoke.mjs`: bidding (ladder and manual), sales, unsold, re-auction, permissions and races against a local preview only (refuses non-local URLs); `AUCTION_FULL=1` runs a complete 104-player auction. Needs a freshly migrated local database (`npx wrangler d1 migrations apply AUCTION_DB --local`) and `VICTORY_CUP_TEST_FIXTURE=104` in `.dev.vars`.
 
 ## 9. Victory Cup – Season 2 player introduction
 

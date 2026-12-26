@@ -105,6 +105,7 @@ export type SaleRejection =
   | "BIDDING_CLOSED"
   | "ALREADY_LEADING"
   | "BID_CHANGED"
+  | "BID_TOO_LOW"
   | "NO_BIDS"
   | "NOT_HIGHEST_BID"
   | "BIDS_OPEN";
@@ -142,6 +143,11 @@ export interface BidCheckInput {
   amount: number;
 }
 
+export interface ManualBidCheckInput extends BidCheckInput {
+  /** The highest bid the operator saw when confirming (null: none yet). A manual bid is refused once the bidding has moved on. */
+  expectedHighest: number | null;
+}
+
 /** Price and team-budget rules shared by new sales and corrections. */
 export function checkPurchase(rules: AuctionRules, team: TeamLedger | null, price: number): SaleRejection | null {
   if (!team) return "TEAM_NOT_FOUND";
@@ -173,6 +179,22 @@ export function checkBid(input: BidCheckInput): SaleRejection | null {
   if (!input.team) return "TEAM_NOT_FOUND";
   if (input.highest?.teamId === input.teamId) return "ALREADY_LEADING";
   if (input.amount !== nextBid(input.rules, input.highest?.amount ?? null, input.player?.basePrice)) return "BID_CHANGED";
+  return checkPurchase(input.rules, input.team, input.amount);
+}
+
+/**
+ * A manual bid may skip ladder steps: any step from the next bid up to the team's legal maximum, by a team
+ * that is not already leading, and only while the highest bid is still the one the operator saw.
+ */
+export function checkManualBid(input: ManualBidCheckInput): SaleRejection | null {
+  const lot = checkLot(input);
+  if (lot) return lot;
+  if (!input.team) return "TEAM_NOT_FOUND";
+  if ((input.highest?.amount ?? null) !== input.expectedHighest) return "BID_CHANGED";
+  if (input.highest?.teamId === input.teamId) return "ALREADY_LEADING";
+  if (!Number.isSafeInteger(input.amount)) return "PRICE_NOT_WHOLE";
+  if (input.amount < input.rules.minimumBid) return "PRICE_BELOW_MINIMUM";
+  if (input.amount < nextBid(input.rules, input.highest?.amount ?? null, input.player?.basePrice)) return "BID_TOO_LOW";
   return checkPurchase(input.rules, input.team, input.amount);
 }
 
@@ -280,6 +302,8 @@ export function describeRejection(r: SaleRejection, rules: AuctionRules, pos?: T
       return "This team already has the highest bid.";
     case "BID_CHANGED":
       return "The bid has moved on. Check the current bid and try again.";
+    case "BID_TOO_LOW":
+      return "A bid must beat the highest bid by at least one ladder step.";
     case "NO_BIDS":
       return "No bids yet: a player can only be sold to the highest bidder.";
     case "NOT_HIGHEST_BID":

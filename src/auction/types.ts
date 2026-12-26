@@ -153,8 +153,11 @@ export interface AuctionAdminDetail {
   events: (AuctionEventView & { adminId: string; metadata: Record<string, unknown> | null })[];
   sales: (AuctionSaleView & { adminId: string; lotNumber: number | null; reversedAt: string | null; reversedBy: string | null; reversalReason: string | null })[];
   corrections: AuctionCorrectionView[];
-  bids: (AuctionBidView & { playerId: string; lotId: string; adminId: string; retractedAt: string | null; retractedBy: string | null })[];
+  bids: (AuctionBidView & { playerId: string; lotId: string; adminId: string; method: BidMethod; retractedAt: string | null; retractedBy: string | null })[];
 }
+
+/** LADDER: the next step, one click. MANUAL: an amount the auctioneer typed (may skip ladder steps). */
+export type BidMethod = "LADDER" | "MANUAL";
 
 export type AuctionCommand =
   | { type: "loadPool"; pool: PoolInput }
@@ -167,6 +170,8 @@ export type AuctionCommand =
   | { type: "select"; playerId: string }
   /** Bid the next ladder step for a team; `amount` is what the operator saw and must still be the next step. */
   | { type: "bid"; playerId: string; teamId: string; amount: number; idempotencyKey: string }
+  /** Bid a typed amount: any ladder step from the next bid up to the team's maximum, while the highest bid is still `expectedHighest`. */
+  | { type: "manualBid"; playerId: string; teamId: string; amount: number; expectedHighest: number | null; idempotencyKey: string }
   /** Retract the latest bid (a mistaken click). Only the highest live bid can be retracted. */
   | { type: "undoBid"; bidId: string }
   /** Sell to the highest bidder at the highest bid (both are re-checked by the server). */

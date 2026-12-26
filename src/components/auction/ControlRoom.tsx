@@ -21,9 +21,9 @@ import {
   UserX,
   Users,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { CORRECTION_LABEL, SALE_STATE_LABEL, saleHistory, type SaleState } from "@/auction/history";
-import { checkBid, describeRejection, teamPosition, validReason, type SaleRejection } from "@/auction/rules";
+import { checkBid, checkManualBid, describeRejection, ladderFloor, nextBid, teamPosition, validReason, type SaleRejection } from "@/auction/rules";
 import { holdsOtherTournament } from "@/auction/tournament";
 import type { AuctionAdminDetail, AuctionPlayerView, AuctionSnapshot, AuctionTeamView, CommandResult } from "@/auction/types";
 import { teams as configTeams } from "@/config/tournament";
@@ -120,6 +120,8 @@ export function ControlRoom({ initial, adminId, superAdmin, csrf, danger }: { in
     const result = await send({ type: "bid", playerId: s.currentPlayerId, teamId: team.id, amount, idempotencyKey: crypto.randomUUID() }, `${team.name} bids ${inr(amount)}.`);
     return !!result?.ok;
   };
+  const manualBid = (team: AuctionTeamView, amount: number, expectedHighest: number | null, idempotencyKey: string) =>
+    send({ type: "manualBid", playerId: s.currentPlayerId, teamId: team.id, amount, expectedHighest, idempotencyKey }, `${team.name} bids ${inr(amount)} (manual bid).`);
   const undoBid = (bidId: string) => void send({ type: "undoBid", bidId }, "Last bid undone.");
 
   return (
@@ -228,6 +230,7 @@ export function ControlRoom({ initial, adminId, superAdmin, csrf, danger }: { in
               busy={busy}
               onSelect={select}
               onBid={bid}
+              onManualBid={manualBid}
               onUndoBid={undoBid}
               onSell={() => {
                 const top = s.bidding.highest;
@@ -650,6 +653,7 @@ function BiddingPanel({
   busy,
   onSelect,
   onBid,
+  onManualBid,
   onUndoBid,
   onSell,
   onUnsold,
@@ -660,6 +664,7 @@ function BiddingPanel({
   busy: boolean;
   onSelect: (player: AuctionPlayerView) => void;
   onBid: (team: AuctionTeamView, amount: number) => Promise<boolean>;
+  onManualBid: ManualBidHandler;
   onUndoBid: (bidId: string) => void;
   onSell: () => void;
   onUnsold: () => void;
@@ -758,10 +763,23 @@ function BiddingPanel({
         </div>
       ) : (
         // Keyed by lot: a fresh team choice for every bidding round.
-        <BidDesk key={b.lotId} s={s} current={current} leader={leader} busy={busy} onBid={onBid} onUndoBid={onUndoBid} onSell={onSell} onUnsold={onUnsold} />
+        <BidDesk key={b.lotId} s={s} current={current} leader={leader} busy={busy} onBid={onBid} onManualBid={onManualBid} onUndoBid={onUndoBid} onSell={onSell} onUnsold={onUnsold} />
       )}
     </section>
   );
+}
+
+type ManualBidHandler = (team: AuctionTeamView, amount: number, expectedHighest: number | null, idempotencyKey: string) => Promise<CommandResult | null>;
+
+/** Why a typed manual amount cannot be bid, in the auctioneer's terms (the server re-checks everything). */
+function manualBidProblem(rejection: SaleRejection, amount: number, next: number, s: AuctionSnapshot, team: AuctionTeamView): string {
+  if (rejection === "BID_TOO_LOW" || rejection === "PRICE_BELOW_MINIMUM") return `Too low: the bid must be at least ${inr(next)}.`;
+  if (rejection === "PRICE_NOT_ON_LADDER") {
+    const below = ladderFloor(s.rules, amount);
+    const options = [below, nextBid(s.rules, below)].filter((x) => x >= next && x <= team.maxNextPrice);
+    if (options.length) return `${inr(amount)} is not a step on the bid ladder. Use ${options.map((x) => inr(x)).join(" or ")}.`;
+  }
+  return describeRejection(rejection, s.rules, teamPosition(s.rules, { initialBudget: team.initialBudget, spent: team.spent, purchased: team.purchased }));
 }
 
 function BidDesk({
@@ -770,6 +788,7 @@ function BidDesk({
   leader,
   busy,
   onBid,
+  onManualBid,
   onUndoBid,
   onSell,
   onUnsold,
@@ -779,6 +798,7 @@ function BidDesk({
   leader: AuctionTeamView | undefined;
   busy: boolean;
   onBid: (team: AuctionTeamView, amount: number) => Promise<boolean>;
+  onManualBid: ManualBidHandler;
   onUndoBid: (bidId: string) => void;
   onSell: () => void;
   onUnsold: () => void;
@@ -814,6 +834,71 @@ function BidDesk({
   async function confirmBid() {
     if (!team || !canBid) return;
     if (await onBid(team, amount)) setTeamId(null); // the next bid needs a fresh choice of team
+  }
+
+  // Manual bid: a typed amount for the team selected above. Shown here for guidance only; the server decides.
+  const [manual, setManual] = useState("");
+  const [manualError, setManualError] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState<{ teamId: string; amount: number; expectedHighest: number | null; key: string } | null>(null);
+  const submitting = useRef(false);
+  const highest = b.highest?.amount ?? null;
+  const typed = manual.replace(/[₹,\s]/g, "");
+  const manualAmount = /^\d{1,9}$/.test(typed) ? Number(typed) : null;
+  const manualRejection =
+    team && manualAmount !== null
+      ? checkManualBid({
+          rules: s.rules,
+          status: s.status,
+          currentPlayerId: s.currentPlayerId,
+          lotOpen: b.open,
+          player: { id: current.id, status: current.status, basePrice: current.basePrice },
+          highest: b.highest,
+          teamId: team.id,
+          team: { initialBudget: team.initialBudget, spent: team.spent, purchased: team.purchased },
+          amount: manualAmount,
+          expectedHighest: highest,
+        })
+      : null;
+  const manualReady = active && !busy && !!team && manualAmount !== null && !manualRejection;
+  const [manualTone, manualText] = (
+    manualError
+      ? ["error", manualError]
+      : !typed
+        ? ["hint", `Type any ladder step from ${inr(amount)} up to the team's maximum, choose the team above, then confirm.`]
+        : manualAmount === null
+          ? ["error", "Digits only: whole rupees, without decimals, signs or letters."]
+          : !team
+            ? ["hint", `Choose the team bidding ${inr(manualAmount)} above.`]
+            : manualRejection
+              ? ["error", manualBidProblem(manualRejection, manualAmount, amount, s, team)]
+              : ["ok", `${team.name} bids ${inr(manualAmount)} and would have ${inr(team.remaining - manualAmount)} left if they win.`]
+  ) as ["hint" | "error" | "ok", string];
+
+  function openManualConfirm(e: FormEvent) {
+    e.preventDefault();
+    if (!manualReady || !team || manualAmount === null) return;
+    setConfirming({ teamId: team.id, amount: manualAmount, expectedHighest: highest, key: crypto.randomUUID() });
+  }
+
+  const confirmTeam = confirming ? s.teams.find((t) => t.id === confirming.teamId) ?? null : null;
+  const moved = !!confirming && highest !== confirming.expectedHighest;
+
+  async function confirmManualBid() {
+    if (!confirming || !confirmTeam || moved || submitting.current || busy) return; // one request per confirmation, even on a double-click
+    submitting.current = true;
+    try {
+      const result = await onManualBid(confirmTeam, confirming.amount, confirming.expectedHighest, confirming.key);
+      setConfirming(null);
+      if (result?.ok) {
+        setManual("");
+        setManualError(null);
+        setTeamId(null); // as after a ladder bid: the next bid needs a fresh choice of team
+      } else if (result) {
+        setManualError(result.message); // the amount stays, with the server's reason
+      }
+    } finally {
+      submitting.current = false;
+    }
   }
 
   return (
@@ -856,7 +941,10 @@ function BidDesk({
                 role="radio"
                 aria-checked={selected}
                 disabled={!!block}
-                onClick={() => setTeamId(t.id)}
+                onClick={() => {
+                  setTeamId(t.id);
+                  setManualError(null);
+                }}
                 className={cn(
                   "relative flex flex-col items-center gap-1 rounded-xl border px-2 py-2.5 text-center transition-colors disabled:cursor-not-allowed",
                   isLeader ? "border-gold bg-gold/15" : selected ? "border-emerald-300 bg-emerald-400/15" : "border-white/10 bg-white/[0.03] hover:border-gold/50",
@@ -893,6 +981,57 @@ function BidDesk({
         {team ? ` — ${team.short}` : ""}
       </button>
 
+      <form noValidate onSubmit={openManualConfirm} aria-labelledby="manual-bid-heading" className="mt-3 rounded-xl border border-white/10 bg-white/[0.03] p-3">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+          <h3 id="manual-bid-heading" className="text-[11px] font-bold tracking-[0.2em] text-white/50">
+            MANUAL BID
+          </h3>
+          <p className="text-[11px] text-white/45 tabular-nums">
+            Highest {highest === null ? "—" : inr(highest)} · next automatic {inr(amount)}
+            {team ? ` · ${team.short} max ${inr(team.maxNextPrice)}` : ""}
+          </p>
+        </div>
+        <div className="mt-2 grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
+          <label className="relative block">
+            <span className="sr-only">Manual bid amount in rupees</span>
+            <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-3 grid place-items-center text-lg font-black text-gold-light">
+              ₹
+            </span>
+            <input
+              value={manual}
+              onChange={(e) => {
+                setManual(e.target.value.slice(0, 12));
+                setManualError(null);
+              }}
+              onBlur={() => {
+                if (manualAmount !== null) setManual(manualAmount.toLocaleString("en-IN"));
+              }}
+              inputMode="numeric"
+              pattern="[0-9,]*"
+              autoComplete="off"
+              enterKeyHint="done"
+              placeholder={amount.toLocaleString("en-IN")}
+              disabled={!active || busy}
+              aria-invalid={manualTone === "error"}
+              aria-describedby="manual-bid-status"
+              className="h-12 w-full rounded-xl border border-white/15 bg-[#060a14] pr-3 pl-8 text-xl font-black tabular-nums outline-none placeholder:text-white/25 focus:border-gold disabled:opacity-50"
+            />
+          </label>
+          <button type="submit" disabled={!manualReady} className="btn-ghost h-auto min-h-12 justify-center border-gold/60 py-2 text-gold-light">
+            <Gavel className="size-4 shrink-0" aria-hidden="true" />
+            CONFIRM MANUAL BID{manualAmount !== null ? ` ${inr(manualAmount)}` : ""}
+            {team ? ` — ${team.short}` : ""}
+          </button>
+        </div>
+        <p
+          id="manual-bid-status"
+          aria-live="polite"
+          className={cn("mt-2 min-h-5 text-sm font-semibold", manualTone === "error" ? "text-red-300" : manualTone === "ok" ? "text-emerald-200" : "text-white/50")}
+        >
+          {manualText}
+        </p>
+      </form>
+
       <div className="mt-3 grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto_auto]">
         <button type="button" disabled={!active || busy || !b.highest} onClick={onSell} className="btn-ghost h-12 justify-center border-gold/60 text-gold-light">
           <Trophy className="size-4" aria-hidden="true" />
@@ -923,6 +1062,49 @@ function BidDesk({
           })}
         </ol>
       </div>
+
+      <AnimatePresence>
+        {confirming && confirmTeam && (
+          <Modal title="CONFIRM MANUAL BID" onClose={() => setConfirming(null)} busy={busy}>
+            <div className="flex items-center gap-4">
+              <span className="relative size-16 shrink-0 overflow-hidden rounded-xl ring-1 ring-gold/50">
+                <PlayerPhoto src={current.photo} name={current.name} sizes="64px" stage framing={current.framing} zoom={false} />
+              </span>
+              <div className="min-w-0">
+                <p className="text-[11px] font-bold tracking-[0.2em] text-white/55">PLAYER</p>
+                <p className="truncate text-xl font-black uppercase">{current.name}</p>
+              </div>
+            </div>
+            <div className="mt-4 flex items-center gap-3 rounded-2xl bg-white/[0.05] p-4">
+              <TeamLogo team={confirmTeam} className="size-12 text-sm" />
+              <div className="min-w-0">
+                <p className="text-[11px] font-bold tracking-[0.2em] text-white/55">BIDDING TEAM</p>
+                <p className="text-lg leading-tight font-black break-words">{confirmTeam.name}</p>
+              </div>
+            </div>
+            <dl className="mt-3 grid grid-cols-2 gap-3">
+              <div className="rounded-2xl bg-white/[0.05] p-3">
+                <dt className="text-[11px] font-bold tracking-[0.2em] text-white/55">CURRENT HIGHEST BID</dt>
+                <dd className="mt-1 text-2xl font-black tabular-nums">{confirming.expectedHighest === null ? "No bids" : inr(confirming.expectedHighest)}</dd>
+              </div>
+              <div className="rounded-2xl bg-gold/15 p-3 ring-1 ring-gold/60">
+                <dt className="text-[11px] font-bold tracking-[0.2em] text-gold-light">NEW MANUAL BID</dt>
+                <dd className="mt-1 text-3xl font-black text-gold-light tabular-nums">{inr(confirming.amount)}</dd>
+              </div>
+            </dl>
+            {moved ? (
+              <p className="mt-3 text-sm font-semibold text-red-300" role="alert">
+                The highest bid is now {highest === null ? "gone" : inr(highest)}. Cancel and check the amount before bidding again.
+              </p>
+            ) : (
+              <p className="mt-3 text-sm text-white/70">
+                {confirmTeam.name} would have <b>{inr(confirmTeam.remaining - confirming.amount)}</b> left if they win.
+              </p>
+            )}
+            <DialogButtons busy={busy} disabled={moved} confirmLabel={`CONFIRM ${inr(confirming.amount)}`} onCancel={() => setConfirming(null)} onConfirm={() => void confirmManualBid()} />
+          </Modal>
+        )}
+      </AnimatePresence>
     </div>
   );
 }
@@ -1150,6 +1332,7 @@ function ActivityLog({ detail, players, teams }: { detail: AuctionAdminDetail | 
               <span className="w-16 shrink-0 tabular-nums text-white/40">{time(entry.at)}</span>
               <span className="min-w-0 flex-1">
                 <b className={cn("text-sky-200", entry.b.retractedAt && "line-through decoration-white/40")}>Bid {inr(entry.b.amount)}</b>
+                {entry.b.method === "MANUAL" && <span className="ml-1.5 rounded bg-gold/15 px-1.5 py-px text-[10px] font-bold tracking-wider text-gold-light">MANUAL</span>}
                 <span> · {teams.get(entry.b.teamId)?.name ?? entry.b.teamId}</span>
                 <span className="uppercase"> · {players.get(entry.b.playerId)?.name ?? entry.b.playerId}</span>
                 {entry.b.retractedAt && <span className="text-red-200/80"> · undone by {entry.b.retractedBy}</span>}

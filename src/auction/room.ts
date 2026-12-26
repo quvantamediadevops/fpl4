@@ -18,6 +18,7 @@ import type { PlayerRole } from "../types/player";
 import type { AuctionEnv, D1Database, D1PreparedStatement, DurableObjectState } from "./cf";
 import {
   checkBid,
+  checkManualBid,
   checkCompletion,
   checkCorrection,
   checkSale,
@@ -85,6 +86,8 @@ const ACTIVITY_EVENTS = ["PLAYER_SOLD", "PLAYER_UNSOLD", "SALE_REVERSED", "SALE_
 /** Lifecycle, pool and corrections: super-admins only. Auctioneers run the bidding (select, bid, sell, unsold, pause, resume). */
 const SUPER_ONLY = new Set<AuctionCommand["type"]>(["loadPool", "start", "complete", "correct", "undo", "reopen"]);
 const KEY = /^[A-Za-z0-9-]{16,64}$/;
+/** Stored before a manual bid's request key: the key is immutable, so every bid keeps its method in the audit log. */
+const MANUAL_KEY = "manual-";
 
 const now = () => new Date().toISOString();
 const str = (v: unknown) => (typeof v === "string" ? v : v == null ? null : String(v));
@@ -461,6 +464,7 @@ export class AuctionRoom {
         amount: num(b.amount),
         at: String(b.created_at),
         adminId: String(b.admin_id),
+        method: String(b.idempotency_key).startsWith(MANUAL_KEY) ? ("MANUAL" as const) : ("LADDER" as const),
         retractedAt: str(b.retracted_at),
         retractedBy: str(b.retracted_by),
       })),
@@ -924,8 +928,13 @@ export class AuctionRoom {
         return {};
       }
 
-      case "bid": {
-        const key = AuctionRoom.requestKey(cmd.idempotencyKey);
+      case "bid":
+      case "manualBid": {
+        // A manual bid is a bid at a typed amount: same rules, records and undo, except that it may skip ladder steps.
+        const expected = cmd.type === "manualBid" ? cmd.expectedHighest : undefined;
+        const requestKey = AuctionRoom.requestKey(cmd.idempotencyKey);
+        if (expected === undefined && requestKey.startsWith(MANUAL_KEY)) throw new CommandError("BAD_REQUEST", "Invalid request key. Reload the page and try again.");
+        const key = expected === undefined ? requestKey : MANUAL_KEY + requestKey;
         // Same request again (double-click, network retry): report the original outcome.
         const prior = await db.prepare("SELECT id, player_id, team_id, amount FROM auction_bids WHERE idempotency_key = ?1").bind(key).first();
         if (prior) {
@@ -936,7 +945,7 @@ export class AuctionRoom {
         }
         const player = snap.players.find((p) => p.id === cmd.playerId) ?? null;
         const ledger = ledgerOf(cmd.teamId);
-        const rejection = checkBid({
+        const input = {
           rules: snap.rules,
           status: snap.status,
           currentPlayerId: snap.currentPlayerId,
@@ -946,9 +955,13 @@ export class AuctionRoom {
           teamId: cmd.teamId,
           team: ledger,
           amount: cmd.amount,
-        });
+        };
+        const rejection = expected === undefined ? checkBid(input) : checkManualBid({ ...input, expectedHighest: expected });
         if (rejection) throw new CommandError(rejection, describeRejection(rejection, snap.rules, ledger ? teamPosition(snap.rules, ledger) : undefined));
 
+        // The amount: exactly the next step (ladder bid), or any ladder step from the next one upwards against the
+        // highest bid the auctioneer saw (manual bid). Budget, reserve and quota are re-checked here in both cases.
+        const amountRule = expected === undefined ? `?3 = ${NEXT_BID("?1")}` : `COALESCE(${TOP_AMOUNT}, 0) = ?5 AND ?3 >= ${NEXT_BID("?1")} AND ${ON_LADDER("?3")}`;
         const bidId = crypto.randomUUID();
         await db.batch([
           guard(
@@ -961,19 +974,23 @@ export class AuctionRoom {
              AND EXISTS (SELECT 1 FROM auction_teams WHERE id = ?2)
              AND COALESCE(${TOP_TEAM}, '') <> ?2
              AND ?3 = CAST(?3 AS INTEGER)
-             AND ?3 = ${NEXT_BID("?1")}
+             AND ${amountRule}
              AND ?3 <= ${S("maximum_bid")}
              AND ${AFFORDABLE("?2", "?3")}`,
             cmd.playerId,
             cmd.teamId,
             cmd.amount,
             snap.bidding.lotId,
+            ...(expected === undefined ? [] : [expected ?? 0]),
           ),
           db
             .prepare("INSERT INTO auction_bids (id, lot_id, player_id, team_id, amount, admin_id, created_at, idempotency_key) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)")
             .bind(bidId, snap.bidding.lotId, cmd.playerId, cmd.teamId, cmd.amount, adminId, at, key),
           this.bump(at),
         ]);
+        if (expected !== undefined) {
+          console.log(`[auction] MANUAL BID player=${cmd.playerId} team=${cmd.teamId} amount=${cmd.amount} admin=${adminId} bid=${bidId} version=${snap.version + 1}`);
+        }
         return { bidId };
       }
 
