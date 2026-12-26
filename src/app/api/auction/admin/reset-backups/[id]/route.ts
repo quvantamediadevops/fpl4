@@ -16,7 +16,7 @@ export async function GET(_request: Request, { params }: RouteContext<"/api/auct
   return new Response(text, {
     headers: {
       "Content-Type": "application/json; charset=utf-8",
-      "Content-Disposition": `attachment; filename="fpl-auction-${id}.json"`,
+      "Content-Disposition": `attachment; filename="victory-cup-auction-${id}.json"`,
       "Cache-Control": "no-store",
       "X-Content-Type-Options": "nosniff",
     },

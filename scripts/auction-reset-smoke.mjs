@@ -18,8 +18,18 @@ if (!/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(BASE)) {
   process.exit(1);
 }
 const MODE = process.env.RESET_MODE ?? "main1";
-const PHRASE = "RESET FPL SEASON 4 AUCTION";
-const ICONS = { msct: "SONU", "star-xi": "AJIT (AJU)", iconic: "RABI", "limited-lions": "RAJA", rkct: "AYUSH", "royal-boyzz": "SINKU", myct: "VIJAY (BIJU)", bajarangmonks: "SACHIN" };
+const PHRASE = "RESET VICTORY CUP AUCTION";
+const ICONS = {
+  "jagganath-warriors": "Sudarshan Barik",
+  "star-xi": "Rakesh",
+  "bajrang-monks": "Sachin",
+  "team-rkct": "Ayush",
+  "royal-boyzz": "Sushant Sinku",
+  "maa-tarini-cricket-team": "Vijay",
+  "omm-sai-ram": "AJU",
+  "champions-cricket-team": "RAJA (Soubhagya)",
+};
+const LADDER = [100, 150, 200, 250, 300, 350, 400, 450, 500, ...Array.from({ length: 40 }, (_, i) => 600 + i * 100)];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const key = () => crypto.randomUUID();
 let passed = 0;
@@ -91,10 +101,10 @@ async function verifyFresh(label, before, res) {
   assert.equal(s.currentPlayerId, null);
   assert.equal(s.teams.length, 8);
   for (const t of s.teams) {
-    assert.equal(t.remaining, 4000, `${t.name} budget`);
+    assert.equal(t.remaining, 4500, `${t.name} budget`);
     assert.equal(t.spent, 0);
     assert.equal(t.purchased, 0);
-    assert.equal(t.slotsLeft, 11);
+    assert.equal(t.slotsLeft, 13);
     assert.equal(t.players.length, 0);
     assert.equal(t.icon?.name, ICONS[t.id], `${t.name} icon`);
   }
@@ -104,12 +114,14 @@ async function verifyFresh(label, before, res) {
   assert.ok(s.players.every((p) => p.status === "AVAILABLE" && p.teamId === null && p.price === null && p.unsoldCount === 0));
   assert.equal(s.recent.length, 0);
   assert.equal(s.lastEvent, null);
+  assert.deepEqual([s.bidding.lotId, s.bidding.open, s.bidding.lotNumber, s.bidding.bids.length], [null, false, 0, 0], "no open lot");
   assert.equal(s.resetEpoch, before.state.resetEpoch + 1, "reset epoch advanced");
   assert.ok(s.version > before.state.version, "version keeps increasing");
   const d = await detail();
   assert.equal(d.sales.length, 0);
   assert.equal(d.corrections.length, 0);
   assert.equal(d.events.length, 0);
+  assert.equal(d.bids.length, 0);
   // Backup: downloadable by the super-admin only, checksum and contents match the pre-reset state.
   const b = res.reset.backup;
   const dl = await SUPER.http(`/api/auction/admin/reset-backups/${b.id}`);
@@ -120,18 +132,29 @@ async function verifyFresh(label, before, res) {
   const json = JSON.parse(text);
   assert.equal(json.tables.auction_sales.length, before.detail.sales.length, "backup sales");
   assert.equal(json.tables.auction_corrections.length, before.detail.corrections.length, "backup corrections");
+  assert.equal(json.tables.auction_bids.length, before.detail.bids.length, "backup bids");
   assert.ok(json.tables.auction_events.length >= Math.min(120, before.detail.events.length), "backup events");
   assert.equal(json.tables.auction_players.length, before.state.counts.pool, "backup players");
   assert.ok(!/csrf|token_hash|pbkdf2|password/i.test(text), "backup holds no secrets");
-  ok(`${label}: fresh state verified (8 teams ₹4,000, 0/11, icons kept, ${s.counts.pool} AVAILABLE, no sales/corrections/events, NOT_STARTED); backup ${b.id} verified (${b.rows.auction_sales} sales, ${b.rows.auction_corrections} corrections)`);
+  ok(`${label}: fresh state verified (8 teams ₹4,500, 0/13, icons kept, ${s.counts.pool} AVAILABLE, no sales/bids/corrections/events, NOT_STARTED); backup ${b.id} verified (${b.rows.auction_sales} sales, ${b.rows.auction_bids} bids, ${b.rows.auction_corrections} corrections)`);
   return s;
 }
 const capture = async () => ({ state: await state(), detail: await detail() });
 const nextPlayer = (s) => s.players.find((p) => p.status === "AVAILABLE") ?? s.players.find((p) => p.status === "UNSOLD");
-async function sell(teamId, price) {
-  const p = nextPlayer(await state());
-  assert.equal((await SUPER.cmd({ type: "select", playerId: p.id })).status, 200);
-  const r = await SUPER.cmd({ type: "sell", playerId: p.id, teamId, price, idempotencyKey: key() });
+/** Puts a player up, bids up the ladder (a rival and the team alternating, the team last) and sells at `price`. */
+async function sell(teamId, price, player, by = SUPER) {
+  const s = await state();
+  const p = player ?? nextPlayer(s);
+  assert.equal((await by.cmd({ type: "select", playerId: p.id })).status, 200);
+  const steps = LADDER.slice(0, LADDER.indexOf(price) + 1);
+  assert.ok(steps.length, `₹${price} is a ladder step`);
+  const rival = s.teams.find((t) => t.id !== teamId && t.slotsLeft > 0).id;
+  for (let i = 0; i < steps.length; i++) {
+    const who = (steps.length - 1 - i) % 2 === 0 ? teamId : rival;
+    const b = await by.cmd({ type: "bid", playerId: p.id, teamId: who, amount: steps[i], idempotencyKey: key() });
+    assert.equal(b.status, 200, JSON.stringify(b.data));
+  }
+  const r = await by.cmd({ type: "sell", playerId: p.id, teamId, price, idempotencyKey: key() });
   assert.equal(r.status, 200, JSON.stringify(r.data));
   return { player: p, saleId: r.data.saleId };
 }
@@ -160,12 +183,12 @@ if (MODE === "main1") {
   ok("14 invalid / missing CSRF token → 403");
   assert.equal((await SUPER.reset({}, { origin: "https://evil.example" })).status, 403);
   ok("15 foreign origin → 403");
-  for (const phrase of ["reset fpl season 4 auction", "RESET FPL SEASON 4", `${PHRASE} `, ` ${PHRASE}`, "RESET  FPL SEASON 4 AUCTION", "", null]) {
+  for (const phrase of ["reset victory cup auction", "RESET VICTORY CUP", `${PHRASE} `, ` ${PHRASE}`, "RESET  VICTORY CUP AUCTION", "RESET FPL SEASON 4 AUCTION", "", null]) {
     const r = await SUPER.reset({ phrase });
     assert.equal(r.status, 400, String(phrase));
     assert.equal(r.data.code, "PHRASE_MISMATCH");
   }
-  ok("10 wrong case, partial, padded, double-spaced, empty and missing phrases → 400 PHRASE_MISMATCH");
+  ok("10 wrong case, partial, padded, double-spaced, the old FPL phrase, empty and missing phrases → 400 PHRASE_MISMATCH");
   for (const acknowledged of [false, undefined, "true", 1]) {
     const r = await SUPER.reset({ acknowledged });
     assert.equal(r.status, 400);
@@ -187,9 +210,9 @@ if (MODE === "main1") {
   // ---- 20. live sync: a connected screen receives AUCTION_RESET --------------------------------------
   assert.equal((await SUPER.cmd({ type: "loadPool" })).status, 200);
   assert.equal((await SUPER.cmd({ type: "start" })).status, 200);
-  await sell("msct", 1200);
+  await sell("jagganath-warriors", 1200);
   await sell("star-xi", 900);
-  await sell("iconic", 500);
+  await sell("bajrang-monks", 500);
   const ws = new WebSocket(BASE.replace("http", "ws") + "/api/auction/live", { headers: { Origin: BASE } });
   const msgs = [];
   ws.addEventListener("message", (e) => e.data !== "pong" && msgs.push(JSON.parse(e.data)));
@@ -226,21 +249,21 @@ if (MODE === "main1") {
 
   // ---- 3. price correction ----------------------------------------------------------------------------
   assert.equal((await SUPER.cmd({ type: "start" })).status, 200);
-  const a = await sell("msct", 1200);
+  const a = await sell("jagganath-warriors", 1200);
   let ls = await liveSale(a.player.id);
-  assert.equal((await SUPER.cmd({ type: "correct", saleId: ls.saleId, teamId: "msct", price: 1000, reason: "Price was 1000", idempotencyKey: key() })).status, 200);
+  assert.equal((await SUPER.cmd({ type: "correct", saleId: ls.saleId, teamId: "jagganath-warriors", price: 1000, reason: "Price was 1000", idempotencyKey: key() })).status, 200);
   await doReset("3 after a price correction", await capture());
 
   // ---- 4. team correction -------------------------------------------------------------------------------
   assert.equal((await SUPER.cmd({ type: "start" })).status, 200);
-  const b = await sell("rkct", 800);
+  const b = await sell("team-rkct", 800);
   ls = await liveSale(b.player.id);
-  assert.equal((await SUPER.cmd({ type: "correct", saleId: ls.saleId, teamId: "myct", price: 800, reason: "Wrong team recorded", idempotencyKey: key() })).status, 200);
+  assert.equal((await SUPER.cmd({ type: "correct", saleId: ls.saleId, teamId: "omm-sai-ram", price: 800, reason: "Wrong team recorded", idempotencyKey: key() })).status, 200);
   await doReset("4 after a team correction", await capture());
 
   // ---- 5. undo + reopen -----------------------------------------------------------------------------------
   assert.equal((await SUPER.cmd({ type: "start" })).status, 200);
-  const c = await sell("iconic", 600);
+  const c = await sell("bajrang-monks", 600);
   ls = await liveSale(c.player.id);
   assert.equal((await SUPER.cmd({ type: "undo", saleId: ls.saleId, reason: "Sale cancelled", idempotencyKey: key() })).status, 200);
   assert.equal((await SUPER.cmd({ type: "reopen", playerId: c.player.id, reason: "Second round", idempotencyKey: key() })).status, 200);
@@ -252,13 +275,12 @@ if (MODE === "main1") {
   ls = await liveSale(d6.player.id);
   assert.equal((await SUPER.cmd({ type: "undo", saleId: ls.saleId, reason: "Undo for resale", idempotencyKey: key() })).status, 200);
   assert.equal((await SUPER.cmd({ type: "reopen", playerId: d6.player.id, reason: "Reopen for resale", idempotencyKey: key() })).status, 200);
-  await SUPER.cmd({ type: "select", playerId: d6.player.id });
-  assert.equal((await SUPER.cmd({ type: "sell", playerId: d6.player.id, teamId: "bajarangmonks", price: 950, idempotencyKey: key() })).status, 200);
+  await sell("champions-cricket-team", 900, (await state()).players.find((p) => p.id === d6.player.id));
   await doReset("6 after a player was resold", await capture());
 
   // ---- 7. paused ---------------------------------------------------------------------------------------------
   assert.equal((await SUPER.cmd({ type: "start" })).status, 200);
-  await sell("limited-lions", 400);
+  await sell("maa-tarini-cricket-team", 400);
   assert.equal((await SUPER.cmd({ type: "pause" })).status, 200);
   assert.equal((await state()).status, "PAUSED");
   await doReset("7 while the auction is PAUSED", await capture());
@@ -268,13 +290,14 @@ if (MODE === "main1") {
   await sell("star-xi", 300);
   const p8 = nextPlayer(await state());
   await SUPER.cmd({ type: "select", playerId: p8.id });
+  assert.equal((await SUPER.cmd({ type: "bid", playerId: p8.id, teamId: "jagganath-warriors", amount: 100, idempotencyKey: key() })).status, 200);
   const before8 = await capture();
   await sleep(Math.max(0, 5200 - (Date.now() - lastResetAt)));
   const [rr, rs] = await Promise.all([
     SUPER.reset(),
     (async () => {
       await sleep(5);
-      return SUPER.http("/api/auction/admin/command", { method: "POST", body: { type: "sell", playerId: p8.id, teamId: "msct", price: 500, idempotencyKey: key() } });
+      return SUPER.http("/api/auction/admin/command", { method: "POST", body: { type: "sell", playerId: p8.id, teamId: "jagganath-warriors", price: 100, idempotencyKey: key() } });
     })(),
   ]);
   lastResetAt = Date.now();
@@ -290,22 +313,31 @@ if (MODE === "main1") {
   }
 } else if (MODE === "main2") {
   // ---- 9. completed auction ---------------------------------------------------------------------------------
-  let s = await state();
-  if (!s.counts.pool) assert.equal((await SUPER.cmd({ type: "loadPool" })).status, 200);
-  assert.equal((await SUPER.cmd({ type: "start" })).status, 200);
+  if (!(await state()).counts.pool) assert.equal((await SUPER.cmd({ type: "loadPool" })).status, 200);
+  const started = await SUPER.cmd({ type: "start" });
+  assert.equal(started.status, 200);
+  let s = started.data.snapshot;
+  // Every player opens and sells at ₹100 to the team with the fewest purchases (two admins share the rate limit).
   for (let i = 0; i < 200; i++) {
-    s = await state();
-    const p = nextPlayer(s);
+    const by = i % 2 ? OPERATOR : SUPER;
+    const next = nextPlayer(s);
+    if (!next) break;
+    const selected = await by.cmd({ type: "select", playerId: next.id });
+    assert.equal(selected.status, 200, JSON.stringify(selected.data));
+    s = selected.data.snapshot;
+    const p = s.players.find((x) => x.id === s.currentPlayerId && x.status !== "SOLD");
     const t = s.teams.filter((x) => x.slotsLeft > 0).sort((x, y) => x.purchased - y.purchased)[0];
     if (!p || !t) break;
-    await SUPER.cmd({ type: "select", playerId: p.id });
-    const price = Math.max(100, Math.min(t.maxNextPrice, Math.floor(t.remaining / t.slotsLeft / 50) * 50));
-    assert.equal((await SUPER.cmd({ type: "sell", playerId: p.id, teamId: t.id, price, idempotencyKey: key() })).status, 200);
+    assert.equal((await by.cmd({ type: "bid", playerId: p.id, teamId: t.id, amount: 100, idempotencyKey: key() })).status, 200);
+    const r = await by.cmd({ type: "sell", playerId: p.id, teamId: t.id, price: 100, idempotencyKey: key() });
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    s = r.data.snapshot;
   }
+  assert.equal(s.counts.sold, 104);
   assert.equal((await SUPER.cmd({ type: "complete" })).status, 200);
   assert.equal((await state()).status, "COMPLETED");
   lastResetAt = Date.now() - 6000;
-  await doReset("9 after the auction was COMPLETED (88 sold)", await capture());
+  await doReset("9 after the auction was COMPLETED (104 sold)", await capture());
 
   // ---- 19. two resets at once -----------------------------------------------------------------------------------
   await sleep(5200);
@@ -324,8 +356,8 @@ if (MODE === "main1") {
   await again.login();
   const reload = await again.cmd({ type: "loadPool" });
   assert.equal(reload.status, 200, JSON.stringify(reload.data));
-  assert.equal((await state()).counts.pool, 88);
-  ok("admin can sign in again after resets; pool reloads from Google Sheets (88 players)");
+  assert.equal((await state()).counts.pool, 104);
+  ok("admin can sign in again after resets; the Victory Cup pool reloads (104 players)");
 } else if (MODE === "burst") {
   // ---- 19 (burst). many simultaneous resets: exactly one runs --------------------------------------------------------
   await sleep(5200);
@@ -341,11 +373,16 @@ if (MODE === "main1") {
   let s = await state();
   if (!s.counts.pool) assert.equal((await SUPER.cmd({ type: "loadPool" })).status, 200);
   if (s.status === "NOT_STARTED") assert.equal((await SUPER.cmd({ type: "start" })).status, 200);
-  await sell("msct", 700);
-  await sell("rkct", 450);
+  await sell("jagganath-warriors", 700);
+  await sell("team-rkct", 450);
   const soldPlayer = (await state()).players.find((p) => p.status === "SOLD");
   const sale = await liveSale(soldPlayer.id);
-  assert.equal((await SUPER.cmd({ type: "correct", saleId: sale.saleId, teamId: sale.teamId, price: sale.price + 50, reason: "Before fault test", idempotencyKey: key() })).status, 200);
+  const higher = LADDER[LADDER.indexOf(sale.price) + 1];
+  assert.equal((await SUPER.cmd({ type: "correct", saleId: sale.saleId, teamId: sale.teamId, price: higher, reason: "Before fault test", idempotencyKey: key() })).status, 200);
+  // An open bidding round as well: its bids must survive a failed reset too.
+  const open = nextPlayer(await state());
+  await SUPER.cmd({ type: "select", playerId: open.id });
+  assert.equal((await SUPER.cmd({ type: "bid", playerId: open.id, teamId: "star-xi", amount: 100, idempotencyKey: key() })).status, 200);
   const before = await capture();
   await sleep(5200);
   const requestId = key();
@@ -360,8 +397,10 @@ if (MODE === "main1") {
   assert.deepEqual(after.detail.sales, before.detail.sales);
   assert.deepEqual(after.detail.corrections, before.detail.corrections);
   assert.deepEqual(after.detail.events, before.detail.events);
+  assert.deepEqual(after.detail.bids, before.detail.bids);
+  assert.deepEqual(after.state.bidding, before.state.bidding);
   assert.deepEqual(after.state.teams, before.state.teams);
-  ok(`${MODE === "fault-backup" ? "17 backup failure" : "18 database failure mid-transaction"} → ${expected}; auction, sales, corrections and history unchanged`);
+  ok(`${MODE === "fault-backup" ? "17 backup failure" : "18 database failure mid-transaction"} → ${expected}; auction, sales, bids, corrections and history unchanged`);
   if (MODE === "fault-database") {
     assert.ok(r.data.backup?.id, "backup reported");
     const dl = await SUPER.http(`/api/auction/admin/reset-backups/${r.data.backup.id}`);

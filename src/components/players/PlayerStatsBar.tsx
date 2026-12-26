@@ -1,4 +1,4 @@
-import { Layers, Target, Users, Zap, type LucideIcon } from "lucide-react";
+import { Hand, Layers, Target, Users, Zap, type LucideIcon } from "lucide-react";
 import type { PlayerStats } from "@/types/player";
 import { cn } from "@/lib/utils";
 
@@ -7,9 +7,10 @@ const tones = {
   bat: "bg-bat/10 text-bat",
   bowl: "bg-bowl/10 text-bowl-deep",
   ar: "bg-ar/10 text-ar",
+  wk: "bg-wk/10 text-wk-deep",
 } as const;
 
-const accents = { gold: "bg-gold", bat: "bg-bat", bowl: "bg-bowl", ar: "bg-ar" } as const;
+const accents = { gold: "bg-gold", bat: "bg-bat", bowl: "bg-bowl", ar: "bg-ar", wk: "bg-wk" } as const;
 
 function Metric({ icon: Icon, value, label, tone }: { icon: LucideIcon; value: number; label: string; tone: keyof typeof tones }) {
   return (
@@ -29,11 +30,12 @@ function Metric({ icon: Icon, value, label, tone }: { icon: LucideIcon; value: n
 /** Counts come from the normalised sheet data on every render. */
 export function PlayerStatsBar({ stats }: { stats: PlayerStats }) {
   return (
-    <dl className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4" aria-label="Player statistics">
-      <Metric icon={Users} value={stats.total} label="Total Players" tone="gold" />
+    <dl className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-5" aria-label="Player statistics">
+      <Metric icon={Users} value={stats.total} label="Auction Players" tone="gold" />
       <Metric icon={Zap} value={stats.batsmen} label="Batsmen" tone="bat" />
       <Metric icon={Target} value={stats.bowlers} label="Bowlers" tone="bowl" />
-      <Metric icon={Layers} value={stats.allRounders} label="All Rounders" tone="ar" />
+      <Metric icon={Layers} value={stats.allRounders} label="All-Rounders" tone="ar" />
+      <Metric icon={Hand} value={stats.wicketKeepers} label="Wicket-Keepers" tone="wk" />
     </dl>
   );
 }

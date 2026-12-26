@@ -32,8 +32,9 @@ export default async function AuctionAdminPage() {
   }
 
   // Danger Zone data only for super-admins; everyone else never receives it.
+  const superAdmin = isSuperAdmin(session.adminId);
   let danger: ResetInfo | null = null;
-  if (isSuperAdmin(session.adminId)) {
+  if (superAdmin) {
     const host = (await headers()).get("host") ?? "";
     danger = await fetchResetInfo(env, resetEnvironment(`https://${host}/`)).catch(() => null);
   }
@@ -42,7 +43,7 @@ export default async function AuctionAdminPage() {
     <>
       {/* The CSRF token for this session; sent back as a header on every action. */}
       <meta name="auction-csrf" content={session.csrfToken} />
-      <ControlRoom initial={snapshot} adminId={session.adminId} csrf={session.csrfToken} danger={danger} />
+      <ControlRoom initial={snapshot} adminId={session.adminId} superAdmin={superAdmin} csrf={session.csrfToken} danger={danger} />
     </>
   );
 }

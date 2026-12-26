@@ -5,20 +5,27 @@ import type { AuctionTeamView } from "@/auction/types";
 import { cn } from "@/lib/utils";
 import { TONE_BAR, TONE_TEXT, TeamLogo, budgetTone, inr, roleText } from "./bits";
 
-export function TeamBudgetCard({ team, playersPerTeam, compact = false }: { team: AuctionTeamView; playersPerTeam: number; compact?: boolean }) {
+export function TeamBudgetCard({ team, playersPerTeam, compact = false, leading = false }: { team: AuctionTeamView; playersPerTeam: number; compact?: boolean; leading?: boolean }) {
   const tone = budgetTone(team);
   const spentPct = Math.min(100, (team.spent / team.initialBudget) * 100);
   return (
-    <article className="flex flex-col rounded-2xl border border-white/10 bg-[#0b1222]/80 p-4 text-white shadow-[0_20px_50px_-30px_rgb(0_0_0/0.9)]" aria-label={`${team.name} budget`}>
+    <article
+      className={cn(
+        "flex flex-col rounded-2xl border bg-[#0b1222]/80 p-4 text-white shadow-[0_20px_50px_-30px_rgb(0_0_0/0.9)] transition-colors",
+        leading ? "border-gold ring-2 ring-gold/60" : "border-white/10",
+      )}
+      aria-label={`${team.name} budget`}
+    >
       <header className="flex items-center gap-3">
         <TeamLogo team={team} className="size-11 text-base" />
         <div className="min-w-0 flex-1">
           <h3 className="truncate text-base font-black tracking-wide">{team.name}</h3>
           <p className="truncate text-[11px] font-semibold tracking-wide text-white/45">OWNER {team.owner}</p>
+          {team.coOwner && <p className="truncate text-[11px] font-semibold tracking-wide text-white/45">CO-OWNER {team.coOwner}</p>}
         </div>
         <div className="text-right">
           <p className={cn("text-lg font-black tabular-nums", TONE_TEXT[tone])}>{inr(team.remaining)}</p>
-          <p className="text-[10px] font-bold tracking-[0.18em] text-white/40">LEFT</p>
+          <p className="text-[10px] font-bold tracking-[0.18em] text-white/40">{leading ? <span className="text-gold-light">LEADING</span> : "LEFT"}</p>
         </div>
       </header>
 
@@ -27,10 +34,10 @@ export function TeamBudgetCard({ team, playersPerTeam, compact = false }: { team
       </div>
 
       <dl className="mt-3 grid grid-cols-3 gap-2 text-center">
-        <Stat label="BUDGET" value={inr(team.initialBudget)} />
+        <Stat label="PURSE" value={inr(team.initialBudget)} />
         <Stat label="SPENT" value={inr(team.spent)} />
-        <Stat label="MAX NEXT" value={team.slotsLeft ? inr(team.maxNextPrice) : "—"} />
-        <Stat label="AUCTION" value={`${team.purchased} / ${playersPerTeam}`} />
+        <Stat label="MAX BID" value={team.slotsLeft ? inr(team.maxNextPrice) : "—"} />
+        <Stat label="BOUGHT" value={`${team.purchased} / ${playersPerTeam}`} />
         <Stat label="SLOTS LEFT" value={String(team.slotsLeft)} />
         <Stat label="SQUAD" value={`${team.purchased + (team.icon ? 1 : 0)} / ${playersPerTeam + 1}`} />
       </dl>

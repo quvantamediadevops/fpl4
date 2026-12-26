@@ -11,12 +11,15 @@ const icons: Record<string, LucideIcon> = {
   "match-start": Swords,
 };
 
+/** Announced dates only; nothing is shown until at least one date is official. */
 export function KeyDates({ now }: { now: Date }) {
+  const dates = keyDates();
+  if (!dates.length) return null;
   return (
     <section aria-labelledby="dates-title">
       <SectionHeading id="dates-title" eyebrow="Schedule" title="Important dates" />
       <ol className="grid gap-2.5 sm:grid-cols-2 sm:gap-3 lg:grid-cols-4">
-        {keyDates().map((item) => {
+        {dates.map((item) => {
           const status = item.kind === "deadline" ? deadlineStatus(item.date, now) : eventStatus(item.date, now);
           const past = status.tone === "closed" || status.tone === "done";
           const { day, month, weekday } = dayParts(item.date);

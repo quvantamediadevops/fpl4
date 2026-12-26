@@ -4,10 +4,11 @@ import { Maximize, Minimize } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { holdsOtherTournament } from "@/auction/tournament";
 import type { AuctionSnapshot } from "@/auction/types";
 import { StatusPill } from "@/components/auction/bits";
 import type { Connection } from "@/components/auction/useAuctionLive";
-import { Emblem } from "@/components/layout/Logo";
+import { VictoryCrest } from "@/components/victory-cup/VictoryCrest";
 import { StadiumBackdrop } from "@/components/presentation/StadiumBackdrop";
 import { cn } from "@/lib/utils";
 import { ArenaBackdrop } from "./ArenaBackdrop";
@@ -114,6 +115,7 @@ export function BroadcastShell({
   children: (snapshot: AuctionSnapshot) => ReactNode;
 }) {
   const { snapshot, connection } = useLive();
+  const legacy = snapshot ? holdsOtherTournament(snapshot) : false;
   const pathname = usePathname();
   const isFullscreen = useSyncExternalStore(subscribeFullscreen, () => document.fullscreenElement !== null, () => false);
   const canFullscreen = useSyncExternalStore(noop, () => document.fullscreenEnabled, () => false);
@@ -129,10 +131,10 @@ export function BroadcastShell({
 
       <header className="relative z-20 flex shrink-0 flex-wrap items-center gap-x-[clamp(1rem,1.6vw,2rem)] gap-y-3 px-[clamp(1rem,2.2vw,3rem)] pt-[clamp(0.75rem,1.8vh,1.5rem)]">
         <div className="flex min-w-0 items-center gap-3">
-          <Emblem className="h-[clamp(2.5rem,5vh,3.6rem)] w-[clamp(2.25rem,4.5vh,3.25rem)] drop-shadow-[0_0_18px_rgb(212_167_44/0.45)]" />
+          <VictoryCrest className="h-[clamp(2.5rem,5vh,3.6rem)] w-[clamp(2.25rem,4.5vh,3.25rem)] drop-shadow-[0_0_18px_rgb(212_167_44/0.45)]" />
           <div className="min-w-0 leading-none">
-            <p className="font-display text-[clamp(0.95rem,1.25vw,1.45rem)] font-bold tracking-[0.14em]">FERTILIZER PREMIER LEAGUE</p>
-            <p className="mt-1 text-[clamp(0.58rem,0.66vw,0.78rem)] font-extrabold tracking-[0.34em] text-gold">SEASON 4 · PLAYER AUCTION</p>
+            <p className="font-display text-[clamp(0.95rem,1.25vw,1.45rem)] font-bold tracking-[0.14em]">VICTORY CUP</p>
+            <p className="mt-1 text-[clamp(0.58rem,0.66vw,0.78rem)] font-extrabold tracking-[0.34em] text-gold">CRICKET TOURNAMENT · PLAYER AUCTION</p>
           </div>
         </div>
         <span className="hidden h-[clamp(2rem,4.5vh,3rem)] w-px bg-gradient-to-b from-transparent via-gold/50 to-transparent md:block" aria-hidden="true" />
@@ -185,10 +187,19 @@ export function BroadcastShell({
             );
           })}
         </nav>
-        {sub && snapshot && <div className="order-last flex w-full flex-wrap items-center gap-x-4 gap-y-1 lg:order-none lg:w-auto">{sub(snapshot)}</div>}
+        {sub && snapshot && !legacy && <div className="order-last flex w-full flex-wrap items-center gap-x-4 gap-y-1 lg:order-none lg:w-auto">{sub(snapshot)}</div>}
       </header>
 
-      {snapshot ? (
+      {snapshot && legacy ? (
+        // The database still holds the previous tournament: show nothing of it, only the coming auction.
+        <div className="relative z-10 grid flex-1 place-items-center px-6 text-center">
+          <div>
+            <VictoryCrest className="mx-auto h-[clamp(6rem,16vh,10rem)] w-[clamp(5.4rem,14.4vh,9rem)] drop-shadow-[0_0_40px_rgb(212_167_44/0.55)]" />
+            <p className="mt-6 font-display text-[clamp(2rem,4vw,4.75rem)] leading-none font-extrabold tracking-[0.06em]">AUCTION STARTS SHORTLY</p>
+            <p className="mt-3 text-[clamp(0.7rem,0.85vw,1rem)] font-bold tracking-[0.4em] text-gold-light">VICTORY CUP · CRICKET TOURNAMENT</p>
+          </div>
+        </div>
+      ) : snapshot ? (
         children(snapshot)
       ) : (
         <div className="relative z-10 grid flex-1 place-items-center">

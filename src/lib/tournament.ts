@@ -63,12 +63,16 @@ export function eventStatus(iso: string, now = new Date()): Status {
   return { tone: "upcoming", label: relative(d) };
 }
 
-export const venueLine = () => {
+/** Full venue line, or null until the venue is announced. */
+export const venueLine = (): string | null => {
   const v = tournament.venue;
-  return `${v.ground}, ${v.area}, ${v.township}, ${v.sector}`;
+  return v ? `${v.ground}, ${v.area}, ${v.township}, ${v.sector}` : null;
 };
 
-export const mapsUrl = () => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(venueLine())}`;
+export const mapsUrl = (): string | null => {
+  const line = venueLine();
+  return line ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(line)}` : null;
+};
 
 export const telHref = (phone: string) => `tel:+91${phone}`;
 
@@ -80,13 +84,17 @@ export interface KeyDate {
   kind: "deadline" | "event";
 }
 
-/** Chronological key dates for the season. */
+/** Chronological key dates for the season; only dates that have been announced. */
 export function keyDates(): KeyDate[] {
   const t = tournament;
-  return [
-    { id: "team-deadline", label: "Team registration last date", date: t.deadlines.team, kind: "deadline" as const },
-    { id: "player-deadline", label: "Player registration last date", date: t.deadlines.player, kind: "deadline" as const },
-    { id: "auction", label: "Player auction", date: t.auction.date, time: t.auction.time, kind: "event" as const },
-    { id: "match-start", label: "Matches start", date: t.matchStart, kind: "event" as const },
-  ].sort((a, b) => a.date.localeCompare(b.date));
+  const all: (Omit<KeyDate, "date" | "time"> & { date: string | null; time?: string | null })[] = [
+    { id: "team-deadline", label: "Team registration last date", date: t.deadlines?.team ?? null, kind: "deadline" },
+    { id: "player-deadline", label: "Player registration last date", date: t.deadlines?.player ?? null, kind: "deadline" },
+    { id: "auction", label: "Player auction", date: t.auction.date, time: t.auction.time, kind: "event" },
+    { id: "match-start", label: "Matches start", date: t.matchStart, kind: "event" },
+  ];
+  return all
+    .filter((d): d is typeof d & { date: string } => d.date !== null)
+    .map((d) => ({ id: d.id, label: d.label, date: d.date, kind: d.kind, ...(d.time ? { time: d.time } : {}) }))
+    .sort((a, b) => a.date.localeCompare(b.date));
 }

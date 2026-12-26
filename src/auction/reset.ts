@@ -4,7 +4,7 @@
  */
 
 /** Must be typed exactly (case-sensitive, no extra spaces). */
-export const RESET_PHRASE = "RESET FPL SEASON 4 AUCTION";
+export const RESET_PHRASE = "RESET VICTORY CUP AUCTION";
 export const RESET_ACKNOWLEDGEMENT = "I understand that all auction transactions and history will be permanently erased.";
 
 /** Minimum gap between reset attempts, and a hard cap per hour (persisted in the admin audit). */

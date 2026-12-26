@@ -5,8 +5,8 @@ import { Crown } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import type { AuctionEventView, AuctionPlayerView, AuctionSnapshot, AuctionTeamView } from "@/auction/types";
 import { IconPhoto, TONE_BAR, TONE_TEXT, TeamLogo, budgetTone, inr, roleText } from "@/components/auction/bits";
-import { Emblem } from "@/components/layout/Logo";
 import { PlayerPhoto } from "@/components/players/PlayerPhoto";
+import { VictoryCrest } from "@/components/victory-cup/VictoryCrest";
 import { useFitText } from "@/components/presentation/useFitText";
 import { cn } from "@/lib/utils";
 import { BroadcastShell } from "./BroadcastShell";
@@ -52,7 +52,7 @@ function PlayerScreenBody({ s }: { s: AuctionSnapshot }) {
 
   return (
     <>
-      <main
+      <div
         className={cn(
           "relative z-10 grid flex-none grid-cols-[minmax(0,1fr)] gap-[clamp(0.75rem,1.4vw,1.75rem)] py-[clamp(0.6rem,1.4vh,1.25rem)] fit:min-h-0 fit:flex-1 fit:grid-cols-[minmax(0,1fr)_minmax(21rem,27%)]",
           PAD,
@@ -60,10 +60,11 @@ function PlayerScreenBody({ s }: { s: AuctionSnapshot }) {
       >
         <Stage s={s} current={current} teams={teams} />
         <aside className="flex flex-col gap-[clamp(0.6rem,1.2vh,1rem)] fit:min-h-0">
+          <LiveBids s={s} teams={teams} />
           <RecentPurchases s={s} players={players} teams={teams} />
           <IconPlayers s={s} />
         </aside>
-      </main>
+      </div>
 
       <BudgetStrip s={s} changes={changes} />
 
@@ -93,7 +94,7 @@ function Stage({ s, current, teams }: { s: AuctionSnapshot; current: AuctionPlay
     return (
       <section className="grid min-h-[40vh] place-items-center" aria-live="polite">
         <div className="text-center">
-          <Emblem className="mx-auto h-[clamp(6rem,16vh,10rem)] w-[clamp(5.4rem,14.4vh,9rem)] drop-shadow-[0_0_40px_rgb(212_167_44/0.55)]" />
+          <VictoryCrest className="mx-auto h-[clamp(6rem,16vh,10rem)] w-[clamp(5.4rem,14.4vh,9rem)] drop-shadow-[0_0_40px_rgb(212_167_44/0.55)]" />
           <p className="mt-6 font-display text-[clamp(2rem,4vw,4.75rem)] leading-none font-extrabold tracking-[0.06em]">{text}</p>
           <p className="mt-3 text-[clamp(0.7rem,0.85vw,1rem)] font-bold tracking-[0.4em] text-gold-light">
             {s.counts.sold} OF {s.counts.pool} PLAYERS SOLD
@@ -103,6 +104,7 @@ function Stage({ s, current, teams }: { s: AuctionSnapshot; current: AuctionPlay
     );
   }
   const team = current.teamId ? teams.get(current.teamId) : undefined;
+  const position = [...s.players].sort((a, b) => a.order - b.order).findIndex((p) => p.id === current.id) + 1;
   return (
     <section className="relative flex flex-col items-center gap-[clamp(1rem,2.4vw,3rem)] fit:min-h-0 fit:flex-row" aria-live="polite">
       {/* slow spotlight drift behind the player (static with reduced motion) */}
@@ -126,7 +128,7 @@ function Stage({ s, current, teams }: { s: AuctionSnapshot; current: AuctionPlay
           >
             <div className="presentation-chamfer h-full w-full bg-[linear-gradient(155deg,#fdf0c4_0%,#e0b544_22%,#8a6612_50%,#d4a72c_75%,#fbe7a8_100%)] p-[var(--rim)]">
               <div className="presentation-chamfer-inner relative h-full w-full overflow-hidden bg-[#0b1220]">
-                <PlayerPhoto src={current.photo} name={current.name} sizes="(min-width: 1024px) 34vw, 78vw" priority stage />
+                <PlayerPhoto src={current.photo} name={current.name} sizes="(min-width: 1024px) 34vw, 78vw" priority stage framing={current.framing} />
               </div>
             </div>
           </div>
@@ -147,6 +149,9 @@ function Stage({ s, current, teams }: { s: AuctionSnapshot; current: AuctionPlay
           <p className="bc-eyebrow flex items-center gap-3">
             <span className="h-px w-10 bg-gradient-to-r from-transparent to-gold" aria-hidden="true" />
             ON THE BLOCK
+            <span className="text-white/45 tabular-nums">
+              · PLAYER {position} / {s.counts.pool}
+            </span>
           </p>
           <StageName name={current.name} />
           <span className="mt-[1.2dvh] block h-[3px] w-[min(70%,26rem)] rounded-full bg-[linear-gradient(90deg,#f5d98a,#d4a72c_45%,transparent)] shadow-[0_0_16px_rgb(245_217_138/0.6)]" aria-hidden="true" />
@@ -162,7 +167,7 @@ function Stage({ s, current, teams }: { s: AuctionSnapshot; current: AuctionPlay
 
           <AnimatePresence mode="wait" initial={false}>
             <m.div
-              key={`${current.status}-${current.teamId}-${current.price}`}
+              key={current.status === "SOLD" || (current.status === "UNSOLD" && !s.bidding.open) ? `${current.status}-${current.teamId}-${current.price}` : "bidding"}
               initial={{ opacity: 0, y: 14 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -8, transition: { duration: 0.2 } }}
@@ -178,27 +183,59 @@ function Stage({ s, current, teams }: { s: AuctionSnapshot; current: AuctionPlay
                   </p>
                   <p className="font-display text-[clamp(3rem,6vw,7rem)] leading-none font-extrabold text-gold-light tabular-nums drop-shadow-[0_0_28px_rgb(212_167_44/0.45)]">{inr(current.price ?? 0)}</p>
                 </div>
-              ) : current.status === "UNSOLD" ? (
+              ) : current.status === "UNSOLD" && !s.bidding.open ? (
                 <p className="font-display text-[clamp(1.1rem,1.8vw,2.1rem)] font-bold tracking-[0.14em] text-red-200/90">
                   UNSOLD{current.unsoldCount > 1 ? ` ×${current.unsoldCount}` : ""} · BACK IN THE POOL
                 </p>
               ) : (
-                <div className="flex items-end gap-6">
-                  <div>
-                    <p className="text-[clamp(0.62rem,0.72vw,0.85rem)] font-extrabold tracking-[0.3em] text-white/50">BASE PRICE</p>
-                    <p className="font-display text-[clamp(2.2rem,4vw,4.6rem)] leading-none font-extrabold text-emerald-300 tabular-nums">{inr(s.rules.minimumBid)}</p>
-                  </div>
-                  <p className="pb-[0.6vh] text-[clamp(0.62rem,0.72vw,0.85rem)] font-extrabold tracking-[0.3em] text-white/50">
-                    BIDDING OPEN
-                    <span className="mt-1 block text-white/35">MAX {inr(s.rules.maximumBid)}</span>
-                  </p>
-                </div>
+                <LiveBid s={s} current={current} teams={teams} />
               )}
             </m.div>
           </AnimatePresence>
         </m.div>
       </AnimatePresence>
     </section>
+  );
+}
+
+/** Highest bid and bidder on the player on screen; the amount pops in on every new bid. */
+function LiveBid({ s, current, teams }: { s: AuctionSnapshot; current: AuctionPlayerView; teams: Map<string, AuctionTeamView> }) {
+  const reduce = useReducedMotion();
+  const b = s.bidding;
+  const open = b.open && b.playerId === current.id;
+  const leader = b.highest ? teams.get(b.highest.teamId) : undefined;
+  const label = (text: string) => <p className="text-[clamp(0.62rem,0.72vw,0.85rem)] font-extrabold tracking-[0.3em] text-white/50">{text}</p>;
+  return (
+    <div className="flex flex-col items-center gap-[1vh] fit:items-start">
+      {label(b.highest ? "HIGHEST BID" : "BASE PRICE")}
+      <AnimatePresence mode="popLayout" initial={false}>
+        <m.p
+          key={b.highest?.bidId ?? "base"}
+          initial={reduce ? { opacity: 0 } : { opacity: 0, y: 22, scale: 1.12 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          exit={{ opacity: 0, y: -14, transition: { duration: 0.18 } }}
+          transition={{ duration: 0.45, ease: EASE }}
+          className={cn(
+            "font-display text-[clamp(3rem,6vw,7rem)] leading-none font-extrabold tabular-nums",
+            b.highest ? "text-gold-light drop-shadow-[0_0_28px_rgb(212_167_44/0.45)]" : "text-emerald-300",
+          )}
+        >
+          {inr(b.highest?.amount ?? current.basePrice)}
+        </m.p>
+      </AnimatePresence>
+      {leader ? (
+        <p className="flex items-center gap-3 font-display text-[clamp(1.1rem,1.8vw,2.1rem)] font-bold tracking-[0.12em]">
+          <TeamLogo team={leader} className="size-[clamp(2.2rem,3.4vw,3.8rem)] text-sm" />
+          {leader.name}
+        </p>
+      ) : (
+        <p className="font-display text-[clamp(1rem,1.5vw,1.75rem)] font-bold tracking-[0.16em] text-white/70">
+          {!open ? "BIDDING OPENS SHORTLY" : s.status === "PAUSED" ? "BIDDING PAUSED" : "BIDDING OPEN · AWAITING FIRST BID"}
+        </p>
+      )}
+      {open && b.nextAmount !== null && s.status === "ACTIVE" && label(`NEXT BID ${inr(b.nextAmount)}`)}
+      {open && s.status === "PAUSED" && b.highest && label("BIDDING PAUSED")}
+    </div>
   );
 }
 
@@ -233,8 +270,44 @@ function StatusBadge({ status }: { status: AuctionPlayerView["status"] }) {
   );
 }
 
+/** Live bids on the player on screen, newest first. */
+function LiveBids({ s, teams }: { s: AuctionSnapshot; teams: Map<string, AuctionTeamView> }) {
+  const bids = s.bidding.open ? s.bidding.bids.slice(0, 4) : [];
+  return (
+    <section className="bc-panel shrink-0 p-[clamp(0.8rem,1.1vw,1.25rem)]" aria-label="Live bids">
+      <h2 className="bc-eyebrow">LIVE BIDS</h2>
+      {bids.length === 0 ? (
+        <p className="mt-2 text-sm text-white/40">{s.bidding.open ? "Waiting for the first bid." : "No bidding in progress."}</p>
+      ) : (
+        <ol className="mt-[clamp(0.4rem,0.8vh,0.7rem)] space-y-[clamp(0.2rem,0.45vh,0.4rem)]">
+          <AnimatePresence initial={false} mode="popLayout">
+            {bids.map((bid, i) => {
+              const t = teams.get(bid.teamId);
+              return (
+                <m.li
+                  key={bid.bidId}
+                  layout
+                  initial={{ opacity: 0, x: -16, backgroundColor: "rgba(212,167,44,0.3)" }}
+                  animate={{ opacity: i === 0 ? 1 : 0.55, x: 0, backgroundColor: "rgba(255,255,255,0.03)" }}
+                  exit={{ opacity: 0, transition: { duration: 0.2 } }}
+                  transition={{ duration: 0.4, ease: EASE, backgroundColor: { duration: 1.6 } }}
+                  className="flex items-center gap-2.5 rounded-lg px-2 py-[clamp(0.2rem,0.5vh,0.4rem)]"
+                >
+                  {t && <TeamLogo team={t} className="size-[clamp(1.4rem,2.6vh,1.9rem)] text-[8px]" />}
+                  <span className="min-w-0 flex-1 truncate font-display text-[clamp(0.85rem,1vw,1.15rem)] font-bold uppercase">{t?.name ?? bid.teamId}</span>
+                  <span className="font-display text-[clamp(1rem,1.3vw,1.5rem)] font-extrabold text-gold-light tabular-nums">{inr(bid.amount)}</span>
+                </m.li>
+              );
+            })}
+          </AnimatePresence>
+        </ol>
+      )}
+    </section>
+  );
+}
+
 function RecentPurchases({ s, players, teams }: { s: AuctionSnapshot; players: Map<string, AuctionPlayerView>; teams: Map<string, AuctionTeamView> }) {
-  const rows = s.recent.slice(0, 5);
+  const rows = s.recent.slice(0, 4);
   return (
     <section className="bc-panel flex flex-col p-[clamp(0.8rem,1.1vw,1.25rem)] fit:min-h-0 fit:flex-1" aria-label="Recent purchases">
       <h2 className="bc-eyebrow">RECENT PURCHASES</h2>
@@ -257,7 +330,7 @@ function RecentPurchases({ s, players, teams }: { s: AuctionSnapshot; players: M
                   className="flex min-h-0 min-w-0 items-center gap-3 rounded-xl px-[clamp(0.5rem,0.7vw,0.8rem)] py-[clamp(0.25rem,0.6vh,0.5rem)]"
                 >
                   <span className="relative aspect-square h-[clamp(2.2rem,4.6vh,3.2rem)] shrink-0 overflow-hidden rounded-lg ring-1 ring-white/10">
-                    <PlayerPhoto src={p?.photo ?? null} name={p?.name ?? ""} sizes="64px" stage />
+                    <PlayerPhoto src={p?.photo ?? null} name={p?.name ?? ""} sizes="64px" stage framing={p?.framing} zoom={false} />
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="block truncate font-display text-[clamp(1rem,1.25vw,1.45rem)] leading-tight font-bold uppercase">{p?.name}</span>
@@ -306,8 +379,9 @@ function BudgetStrip({ s, changes }: { s: AuctionSnapshot; changes: Changes }) {
         {s.teams.map((t) => {
           const tone = budgetTone(t);
           const mark = changes.teams.get(t.id);
+          const leading = s.bidding.open && s.bidding.highest?.teamId === t.id;
           return (
-            <li key={t.id} className="bc-panel overflow-hidden px-[clamp(0.6rem,0.75vw,0.95rem)] py-[clamp(0.5rem,1.1vh,0.9rem)]">
+            <li key={t.id} className={cn("bc-panel overflow-hidden px-[clamp(0.6rem,0.75vw,0.95rem)] py-[clamp(0.5rem,1.1vh,0.9rem)]", leading && "ring-2 ring-gold shadow-[0_0_30px_-8px_rgb(212_167_44/0.8)]")}>
               {mark && (
                 <m.span
                   key={changes.version}
@@ -332,7 +406,7 @@ function BudgetStrip({ s, changes }: { s: AuctionSnapshot; changes: Changes }) {
                 <span>
                   {t.purchased}/{ppt} BOUGHT
                 </span>
-                <span className="text-white/45">{t.slotsLeft} LEFT</span>
+                {leading ? <span className="text-gold-light">LEADING</span> : <span className="text-white/45">{t.slotsLeft} LEFT</span>}
               </p>
             </li>
           );
@@ -376,7 +450,7 @@ function ResultOverlay({ event, player, team }: { event: AuctionEventView; playe
         >
           <div className={cn("presentation-chamfer h-full w-full p-[var(--rim)]", sold ? "bg-[linear-gradient(155deg,#fdf0c4,#e0b544_22%,#8a6612_50%,#d4a72c_75%,#fbe7a8)]" : "bg-[linear-gradient(155deg,#cbd5e1,#64748b_50%,#cbd5e1)]")}>
             <div className={cn("presentation-chamfer-inner relative h-full w-full overflow-hidden bg-[#0b1220]", !sold && "grayscale-[60%]")}>
-              <PlayerPhoto src={player?.photo ?? null} name={name} sizes="(min-width: 1024px) 30vw, 70vw" stage />
+              <PlayerPhoto src={player?.photo ?? null} name={name} sizes="(min-width: 1024px) 30vw, 70vw" stage framing={player?.framing} />
             </div>
           </div>
         </m.div>

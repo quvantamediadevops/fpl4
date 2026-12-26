@@ -35,7 +35,8 @@
     }
   }
 
-  --color-ink: #111827;
+  /* Victory Cup: deep navy, royal blue, metallic gold and white. */
+  --color-ink: #0b1633;
   --color-muted: #64748b;
   --color-line: #e2e8f0;
   --color-mist: #f8fafc;
@@ -44,12 +45,16 @@
   --color-gold-light: #f5d98a;
   --color-gold-deep: #8a6612;
   --color-champion: #d4a72c; /* alias of gold, used by Teams */
-  --color-navy: #111827;
-  --color-navy-2: #1e293b;
+  --color-navy: #0a1a44;
+  --color-navy-2: #12296b;
+  --color-royal: #1d4ed8;
+  --color-royal-light: #60a5fa;
   --color-bat: #2563eb;
   --color-bowl: #16a34a;
   --color-bowl-deep: #15803d;
   --color-ar: #7c3aed;
+  --color-wk: #d97706;
+  --color-wk-deep: #b45309;
 
   --shadow-card: 0 1px 2px rgb(17 24 39 / 0.04), 0 1px 1px rgb(17 24 39 / 0.03);
   --shadow-lift: 0 12px 28px -12px rgb(17 24 39 / 0.18), 0 2px 6px rgb(17 24 39 / 0.05);

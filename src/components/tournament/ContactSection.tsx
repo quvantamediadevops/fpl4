@@ -3,7 +3,9 @@ import { tournament } from "@/config/tournament";
 import { telHref } from "@/lib/tournament";
 import { SectionHeading } from "@/components/tournament/SectionHeading";
 
+/** Shown only once organiser contacts are published. */
 export function ContactSection() {
+  if (!tournament.contacts.length) return null;
   return (
     <section aria-labelledby="contact-title">
       <SectionHeading id="contact-title" eyebrow="Get in touch" title="Contact the organisers" />

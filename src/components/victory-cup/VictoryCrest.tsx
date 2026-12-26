@@ -8,7 +8,7 @@ const LEAVES = Array.from({ length: 6 }, (_, i) => {
   return { x: 20 + 11.6 * Math.cos(rad), y: 19.4 + 11.6 * Math.sin(rad), r: deg + 90 };
 }).flatMap((l) => [l, { x: 40 - l.x, y: l.y, r: 180 - l.r }]);
 
-/** Temporary text-based crest for Victory Cup – Season 2 (no official logo has been supplied yet). */
+/** Victory Cup – Season 2 crest (navy and gold). Used until an official tournament logo is supplied. */
 export function VictoryCrest({ className }: { className?: string }) {
   const id = useId();
   const gold = `vc-gold-${id}`;
@@ -27,7 +27,7 @@ export function VictoryCrest({ className }: { className?: string }) {
           <stop offset="1" stopColor="#F5D98A" />
         </linearGradient>
       </defs>
-      <circle cx="20" cy="19.4" r="17.6" fill="#140F09" stroke={`url(#${rim})`} strokeWidth="1.6" />
+      <circle cx="20" cy="19.4" r="17.6" fill="#0A1A44" stroke={`url(#${rim})`} strokeWidth="1.6" />
       <circle cx="20" cy="19.4" r="15.2" fill="none" stroke="#C99A28" strokeWidth="0.45" strokeOpacity="0.75" />
       {LEAVES.map((l, i) => (
         <ellipse key={i} cx={l.x} cy={l.y} rx="2.05" ry="0.82" transform={`rotate(${l.r} ${l.x} ${l.y})`} fill={`url(#${gold})`} />
@@ -37,7 +37,7 @@ export function VictoryCrest({ className }: { className?: string }) {
         VC
       </text>
       <path d="M8.6 34.2h22.8l-2.4 3.1 2.4 3.1H8.6l2.4-3.1z" fill={`url(#${gold})`} />
-      <text x="20" y="38.75" textAnchor="middle" fontSize="4.1" fontWeight="900" letterSpacing="0.9" fill="#111827" fontFamily="inherit">
+      <text x="20" y="38.75" textAnchor="middle" fontSize="4.1" fontWeight="900" letterSpacing="0.9" fill="#0A1A44" fontFamily="inherit">
         II
       </text>
     </svg>

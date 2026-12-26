@@ -1,4 +1,4 @@
-import { authorizeMutation } from "@/auction/auth";
+import { authorizeMutation, isSuperAdmin } from "@/auction/auth";
 import { buildPool } from "@/auction/pool";
 import { auctionEnv, runCommand } from "@/auction/server";
 import type { AuctionCommand } from "@/auction/types";
@@ -7,14 +7,31 @@ const noStore = { "Cache-Control": "no-store" };
 const ID = /^[a-z0-9-]{1,120}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
+/** Lifecycle, pool and corrections are for super admins; auctioneers run the bidding. The auction room re-checks. */
+const SUPER_ONLY = new Set(["loadPool", "start", "complete", "correct", "undo", "reopen"]);
+
 /** Accepts only known command shapes; anything else is rejected before reaching the auction room. */
 function parse(body: Record<string, unknown>): AuctionCommand | null {
   switch (body.type) {
     case "start":
     case "pause":
     case "resume":
-    case "complete":
       return { type: body.type };
+    case "complete":
+      if (body.force === undefined) return { type: "complete" };
+      return body.force === true && typeof body.reason === "string" ? { type: "complete", force: true, reason: body.reason.slice(0, 1000) } : null;
+    case "bid":
+      return typeof body.playerId === "string" &&
+        ID.test(body.playerId) &&
+        typeof body.teamId === "string" &&
+        ID.test(body.teamId) &&
+        typeof body.amount === "number" &&
+        Number.isFinite(body.amount) &&
+        typeof body.idempotencyKey === "string"
+        ? { type: "bid", playerId: body.playerId, teamId: body.teamId, amount: body.amount, idempotencyKey: body.idempotencyKey }
+        : null;
+    case "undoBid":
+      return typeof body.bidId === "string" && UUID.test(body.bidId) ? { type: "undoBid", bidId: body.bidId } : null;
     case "select":
     case "unsold":
       return typeof body.playerId === "string" && ID.test(body.playerId) ? { type: body.type, playerId: body.playerId } : null;
@@ -66,9 +83,13 @@ export async function POST(request: Request) {
     return Response.json({ ok: false, code: "BAD_REQUEST", message: "Invalid request." }, { status: 400, headers: noStore });
   }
 
+  if (typeof body.type === "string" && SUPER_ONLY.has(body.type) && !isSuperAdmin(auth.session.adminId)) {
+    return Response.json({ ok: false, code: "FORBIDDEN", message: "Only a super admin can do this." }, { status: 403, headers: noStore });
+  }
+
   let command: AuctionCommand | null;
   if (body.type === "loadPool") {
-    const built = await buildPool();
+    const built = await buildPool(request.headers.get("host"));
     if (!built.ok) return Response.json({ ok: false, code: "POOL_UNAVAILABLE", message: built.message }, { status: 503, headers: noStore });
     command = { type: "loadPool", pool: built.pool };
   } else {

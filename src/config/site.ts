@@ -1,12 +1,14 @@
 export const site = {
-  name: "Fertilizer Premier League",
-  nameUpper: "FERTILIZER PREMIER LEAGUE",
-  season: "Season 4",
-  seasonUpper: "SEASON 4",
-  short: "FPL S4",
-  title: "Fertilizer Premier League – Season 4 | Official Tournament Website",
+  name: "Victory Cup",
+  nameUpper: "VICTORY CUP",
+  subtitle: "Cricket Tournament",
+  subtitleUpper: "CRICKET TOURNAMENT",
+  season: "Season 2",
+  seasonUpper: "SEASON 2",
+  short: "Victory Cup",
+  title: "Victory Cup – Cricket Tournament | Season 2",
   description:
-    "Explore Fertilizer Premier League Season 4. Discover registered players, teams, fixtures, tournament information and official match results.",
+    "Victory Cup cricket tournament, Season 2: the 104 auction players, eight teams with their owners and icon players, the live player auction and team squads.",
   url: (process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000").replace(/\/+$/, ""),
   playersPerPage: 12,
 } as const;

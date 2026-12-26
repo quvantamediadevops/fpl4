@@ -71,5 +71,5 @@ if (problems.length) {
   process.exit(1);
 }
 console.log(`✓ Deploy config OK (Worker ${wrangler.name}, site URL ${url})`);
-console.log(`  Reminder: these must exist on ${PRODUCTION_WORKER} (secrets or dashboard runtime variables): GOOGLE_SHEETS_SPREADSHEET_ID, GOOGLE_SHEETS_SERVICE_ACCOUNT_EMAIL, GOOGLE_SHEETS_PRIVATE_KEY, AUCTION_ADMINS, AUCTION_SESSION_SECRET, and AUCTION_SUPER_ADMINS for the hard reset (check: npx wrangler secret list --name ${PRODUCTION_WORKER}).`);
-console.log("  Reminder: apply auction migrations before deploying: npx wrangler d1 migrations apply AUCTION_DB --remote");
+console.log(`  Reminder: these must exist on ${PRODUCTION_WORKER} (secrets or dashboard runtime variables): GOOGLE_SHEETS_SPREADSHEET_ID, GOOGLE_SHEETS_SERVICE_ACCOUNT_EMAIL, GOOGLE_SHEETS_PRIVATE_KEY, VICTORY_CUP_GOOGLE_SHEET_ID, VICTORY_CUP_GOOGLE_SHEET_GID, AUCTION_ADMINS, AUCTION_SESSION_SECRET, and AUCTION_SUPER_ADMINS for the hard reset (check: npx wrangler secret list --name ${PRODUCTION_WORKER}).`);
+console.log("  Reminder: apply auction migrations before deploying, after the verified backup in docs/victory-cup-migration.md: npx wrangler d1 migrations apply AUCTION_DB --remote");

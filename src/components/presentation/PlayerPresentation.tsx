@@ -353,12 +353,13 @@ function CreatorCredit() {
       <p className="relative font-medium tracking-[0.14em] text-[#e9dcc0]/55">
         Made by <span className="text-gold-light/85">{CREATOR.name}</span>
       </p>
+      {/* small text, but the invisible ::after extends the tap area to a comfortable touch target */}
       <a
         href={CREATOR.url}
         target="_blank"
         rel="noopener noreferrer"
         aria-label={`${CREATOR.name} on Instagram, @${CREATOR.handle} (opens in a new tab)`}
-        className="group relative inline-flex items-center gap-1.5 rounded-sm px-1 font-semibold tracking-[0.06em] text-gold/80 transition-colors duration-300 hover:text-gold-light focus-visible:text-gold-light focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold"
+        className="group relative inline-flex items-center gap-1.5 rounded-sm px-1 font-semibold after:absolute after:-inset-x-2 after:-inset-y-2.5 after:content-[''] tracking-[0.06em] text-gold/80 transition-colors duration-300 hover:text-gold-light focus-visible:text-gold-light focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold"
       >
         <InstagramGlyph className="size-[1.05em] shrink-0 opacity-85 transition-opacity group-hover:opacity-100" />
         <span className="underline decoration-gold/30 underline-offset-[3px] transition-colors group-hover:decoration-gold-light">@{CREATOR.handle}</span>

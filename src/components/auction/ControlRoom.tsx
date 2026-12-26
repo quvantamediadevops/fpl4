@@ -1,13 +1,35 @@
 "use client";
 
 import { AnimatePresence } from "motion/react";
-import { Download, ExternalLink, Gavel, LogOut, Pause, Pencil, Play, Printer, RefreshCw, RotateCcw, Search, Trophy, UserX, Users } from "lucide-react";
+import {
+  AlertTriangle,
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  ExternalLink,
+  Gavel,
+  LogOut,
+  Pause,
+  Pencil,
+  Play,
+  Printer,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  Trophy,
+  Undo2,
+  UserX,
+  Users,
+} from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CORRECTION_LABEL, SALE_STATE_LABEL, saleHistory, type SaleState } from "@/auction/history";
-import { checkSale, describeRejection, teamPosition, validReason } from "@/auction/rules";
+import { checkBid, describeRejection, teamPosition, validReason, type SaleRejection } from "@/auction/rules";
+import { holdsOtherTournament } from "@/auction/tournament";
 import type { AuctionAdminDetail, AuctionPlayerView, AuctionSnapshot, AuctionTeamView, CommandResult } from "@/auction/types";
-import { Emblem } from "@/components/layout/Logo";
+import { teams as configTeams } from "@/config/tournament";
+import { TOURNAMENT_ID, victoryCup } from "@/config/victory-cup";
 import { PlayerPhoto } from "@/components/players/PlayerPhoto";
+import { VictoryCrest } from "@/components/victory-cup/VictoryCrest";
 import { cn, normalizeForSearch } from "@/lib/utils";
 import { ConnectionPill, StatusPill, TeamLogo, inr, roleText } from "./bits";
 import type { ResetInfo } from "@/auction/reset";
@@ -25,10 +47,11 @@ type Dialog =
   | { kind: "reopen"; player: AuctionPlayerView; key: string }
   | { kind: "status"; action: "start" | "pause" | "resume" | "complete" | "loadPool" }
   | null;
+type StatusAction = Extract<NonNullable<Dialog>, { kind: "status" }>["action"];
 
 const STATUS_FILTERS = ["ALL", "AVAILABLE", "UNSOLD", "SOLD"] as const;
 
-export function ControlRoom({ initial, adminId, csrf, danger }: { initial: AuctionSnapshot; adminId: string; csrf: string; danger: ResetInfo | null }) {
+export function ControlRoom({ initial, adminId, superAdmin, csrf, danger }: { initial: AuctionSnapshot; adminId: string; superAdmin: boolean; csrf: string; danger: ResetInfo | null }) {
   const { snapshot, connection, apply } = useAuctionLive(initial);
   const s = snapshot ?? initial;
   const [notice, setNotice] = useState<Notice>(null);
@@ -88,6 +111,16 @@ export function ControlRoom({ initial, adminId, csrf, danger }: { initial: Aucti
   }
 
   const active = s.status === "ACTIVE";
+  const running = s.status === "ACTIVE" || s.status === "PAUSED";
+  const bidsOpen = s.bidding.open && s.bidding.bids.length > 0;
+  const legacy = holdsOtherTournament(s);
+
+  const select = (player: AuctionPlayerView) => void send({ type: "select", playerId: player.id }, `${player.name} is on screen. Bidding is open.`);
+  const bid = async (team: AuctionTeamView, amount: number) => {
+    const result = await send({ type: "bid", playerId: s.currentPlayerId, teamId: team.id, amount, idempotencyKey: crypto.randomUUID() }, `${team.name} bids ${inr(amount)}.`);
+    return !!result?.ok;
+  };
+  const undoBid = (bidId: string) => void send({ type: "undoBid", bidId }, "Last bid undone.");
 
   return (
     <div data-standalone className="min-h-dvh bg-[#060a14] text-white">
@@ -95,16 +128,27 @@ export function ControlRoom({ initial, adminId, csrf, danger }: { initial: Aucti
       <header className="sticky top-0 z-40 border-b border-white/10 bg-[#060a14]/90 backdrop-blur-md">
         <div className="mx-auto flex max-w-[1800px] flex-wrap items-center gap-x-5 gap-y-2 px-4 py-3 lg:px-6">
           <div className="flex items-center gap-3">
-            <Emblem className="h-10 w-9" />
+            <VictoryCrest className="h-10 w-9" />
             <div className="leading-tight">
-              <p className="text-[11px] font-extrabold tracking-[0.18em] text-white/70">FPL SEASON 4</p>
+              <p className="text-[11px] font-extrabold tracking-[0.18em] text-white/70">
+                {victoryCup.name} · {victoryCup.season}
+              </p>
               <h1 className="text-base font-black tracking-[0.16em] text-gold-light">AUCTION CONTROL ROOM</h1>
             </div>
           </div>
           <StatusPill status={s.status} />
           <ConnectionPill connection={connection} />
+          <span className={cn("rounded-full px-2.5 py-0.5 text-[10px] font-black tracking-[0.18em]", superAdmin ? "bg-gold/20 text-gold-light" : "bg-white/10 text-white/70")}>
+            {superAdmin ? "SUPER ADMIN" : "AUCTIONEER"}
+          </span>
           <div className="ml-auto flex flex-wrap items-center gap-2">
-            <StatusControls status={s.status} busy={busy} onAction={(action) => setDialog({ kind: "status", action })} />
+            <StatusControls
+              status={s.status}
+              busy={busy}
+              superAdmin={superAdmin}
+              poolReady={s.tournament === TOURNAMENT_ID && s.counts.pool === s.teams.length * s.rules.playersPerTeam}
+              onAction={(action) => setDialog({ kind: "status", action })}
+            />
             <a href="/auction/player-presentation" target="_blank" rel="noopener" className="btn-ghost" title="Public screens: 1 Players · 2 Squads · 3 Summary">
               <ExternalLink className="size-4" aria-hidden="true" /> Presenter
             </a>
@@ -123,7 +167,7 @@ export function ControlRoom({ initial, adminId, csrf, danger }: { initial: Aucti
         <SectionNav />
       </header>
 
-      <main className="mx-auto max-w-[1800px] space-y-5 px-4 py-5 lg:px-6">
+      <div className="mx-auto max-w-[1800px] space-y-5 px-4 py-5 lg:px-6">
         {sessionLost && (
           <p role="alert" className="rounded-xl border border-red-400/40 bg-red-500/15 px-4 py-3 text-sm text-red-100">
             Your session has ended. <button className="font-bold underline" onClick={() => window.location.reload()}>Sign in again</button> — nothing after this point was saved.
@@ -140,45 +184,68 @@ export function ControlRoom({ initial, adminId, csrf, danger }: { initial: Aucti
           )}
         </div>
 
+        {legacy && (
+          <p role="alert" className="flex items-start gap-3 rounded-xl border border-amber-400/50 bg-amber-400/10 px-4 py-3 text-sm text-amber-50">
+            <AlertTriangle className="mt-0.5 size-5 shrink-0 text-amber-300" aria-hidden="true" />
+            {s.status !== "NOT_STARTED" || s.counts.sold > 0 ? (
+              <span>
+                <b>The database still holds the previous tournament&rsquo;s auction</b> ({s.counts.pool} players, {s.counts.sold} sold). Public screens show the pre-auction
+                view until a super admin runs <b>HARD RESET</b> (Danger Zone, verified backup first) and then <b>loads the Victory Cup pool</b>.
+              </span>
+            ) : (
+              <span>
+                <b>The previous tournament&rsquo;s auction has been cleared</b>; its {s.counts.pool} players are still in the pool. Public screens show the pre-auction view until
+                a super admin <b>loads the Victory Cup pool</b> (Set up, below).
+              </span>
+            )}
+          </p>
+        )}
+
         <Stats s={s} />
 
-        {s.status === "NOT_STARTED" && <SetupPanel s={s} busy={busy} onLoad={() => setDialog({ kind: "status", action: "loadPool" })} />}
-        {s.status === "PAUSED" && <p className="rounded-xl border border-amber-400/40 bg-amber-400/10 px-4 py-3 text-sm font-semibold text-amber-100">Auction paused — selecting players and sales are disabled until you resume.</p>}
+        {s.status === "NOT_STARTED" && <SetupPanel s={s} busy={busy} superAdmin={superAdmin} onLoad={() => setDialog({ kind: "status", action: "loadPool" })} />}
+        {s.status === "PAUSED" && <p className="rounded-xl border border-amber-400/40 bg-amber-400/10 px-4 py-3 text-sm font-semibold text-amber-100">Auction paused — bids, sales and player changes are blocked until you resume.</p>}
         {s.status === "COMPLETED" && <p className="rounded-xl border border-gold/50 bg-gold/10 px-4 py-3 text-sm font-semibold text-gold-light">Auction completed. Download the final report below.</p>}
 
-        <div className="grid gap-5 xl:grid-cols-[380px_minmax(0,1fr)]">
+        <div className="grid gap-5 xl:grid-cols-[360px_minmax(0,1fr)]">
           <div id="select-player" className="min-w-0 scroll-mt-14">
-            <PlayerSelector s={s} teams={teams} disabled={!active || busy} onSelect={(id) => send({ type: "select", playerId: id }, "Player sent to the presenter screen.")} />
+            <PlayerSelector
+              s={s}
+              teams={teams}
+              disabled={!active || busy || bidsOpen}
+              locked={bidsOpen}
+              onSelect={(id) => {
+                const p = players.get(id);
+                if (p) select(p);
+              }}
+            />
           </div>
           <div id="auction" className="min-w-0 scroll-mt-14">
-            <SalePanel
+            <BiddingPanel
               s={s}
               current={current}
               teams={teams}
-              disabled={!active || busy}
-              onSell={(team, price) => current && setDialog({ kind: "sell", player: current, team, price, key: crypto.randomUUID() })}
-              onUnsold={() => current && setDialog({ kind: "unsold", player: current })}
-              onNext={() => {
-                const next = s.players.find((p) => p.status === "AVAILABLE") ?? s.players.find((p) => p.status === "UNSOLD");
-                if (next) void send({ type: "select", playerId: next.id }, "Next player sent to the presenter screen.");
+              busy={busy}
+              onSelect={select}
+              onBid={bid}
+              onUndoBid={undoBid}
+              onSell={() => {
+                const top = s.bidding.highest;
+                const leader = top ? teams.get(top.teamId) : undefined;
+                if (current && leader && top) setDialog({ kind: "sell", player: current, team: leader, price: top.amount, key: crypto.randomUUID() });
               }}
+              onUnsold={() => current && setDialog({ kind: "unsold", player: current })}
             />
           </div>
         </div>
 
-        <RecentSales
-          s={s}
-          players={players}
-          teams={teams}
-          canCorrect={(s.status === "ACTIVE" || s.status === "PAUSED") && !busy}
-          onCorrect={(sale) => setDialog({ kind: "correct", sale })}
-        />
+        <RecentSales s={s} players={players} teams={teams} canCorrect={superAdmin && running && !busy} onCorrect={(sale) => setDialog({ kind: "correct", sale })} />
 
         <section id="team-budgets" aria-labelledby="teams-heading" className="scroll-mt-14">
           <h2 id="teams-heading" className="section-title">TEAM BUDGETS</h2>
-          <div className="mt-3 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
             {s.teams.map((t) => (
-              <TeamBudgetCard key={t.id} team={t} playersPerTeam={s.rules.playersPerTeam} />
+              <TeamBudgetCard key={t.id} team={t} playersPerTeam={s.rules.playersPerTeam} leading={s.bidding.open && s.bidding.highest?.teamId === t.id} />
             ))}
           </div>
         </section>
@@ -188,7 +255,8 @@ export function ControlRoom({ initial, adminId, csrf, danger }: { initial: Aucti
           detail={detail}
           players={players}
           teams={teams}
-          canCorrect={(s.status === "ACTIVE" || s.status === "PAUSED") && !busy}
+          superAdmin={superAdmin}
+          canCorrect={superAdmin && running && !busy}
           onCorrect={(sale) => setDialog({ kind: "correct", sale })}
           onReopen={(player) => setDialog({ kind: "reopen", player, key: crypto.randomUUID() })}
         />
@@ -214,7 +282,7 @@ export function ControlRoom({ initial, adminId, csrf, danger }: { initial: Aucti
 
         {/* Super-admins only, deliberately last and apart from every auction control. */}
         {danger && <DangerZone info={danger} s={s} csrf={csrf} onApply={apply} />}
-      </main>
+      </div>
 
       <AnimatePresence>
         {dialog?.kind === "correct" && (
@@ -251,11 +319,21 @@ export function ControlRoom({ initial, adminId, csrf, danger }: { initial: Aucti
                   { type: "reopen", playerId: dialog.player.id, reason: extra ?? "", idempotencyKey: dialog.key },
                   `${dialog.player.name} is AVAILABLE again and can be auctioned.`,
                 );
+              } else if (dialog.action === "complete" && extra !== undefined) {
+                result = await send({ type: "complete", force: true, reason: extra }, "Auction closed early. The reason is in the audit log.");
               } else {
-                const labels = { start: "Auction started.", pause: "Auction paused.", resume: "Auction resumed.", complete: "Auction completed.", loadPool: "Player pool loaded from registrations." };
+                const labels: Record<StatusAction, string> = {
+                  start: "Auction started.",
+                  pause: "Auction paused.",
+                  resume: "Auction resumed.",
+                  complete: "Auction completed.",
+                  loadPool: "Victory Cup player pool loaded.",
+                };
                 result = await send({ type: dialog.action }, labels[dialog.action]);
               }
-              if (result?.ok || dialog.kind !== "reopen") setDialog(null);
+              // Dialogs that take a reason stay open after a refusal, so the text is not lost.
+              const keepsReason = dialog.kind === "reopen" || (dialog.kind === "status" && dialog.action === "complete" && extra !== undefined);
+              if (result?.ok || !keepsReason) setDialog(null);
             }}
           />
         )}
@@ -266,7 +344,7 @@ export function ControlRoom({ initial, adminId, csrf, danger }: { initial: Aucti
 
 const SECTIONS = [
   ["select-player", "SELECT PLAYER"],
-  ["auction", "AUCTION"],
+  ["auction", "BIDDING"],
   ["recent-sales", "RECENT SALES"],
   ["team-budgets", "TEAM BUDGETS"],
   ["history", "HISTORY & CORRECTIONS"],
@@ -331,14 +409,14 @@ function RecentSales({
       {rows.length === 0 ? (
         <p className="mt-3 text-sm text-white/40">No sales yet.</p>
       ) : (
-        <ul className="mt-3 grid gap-2 md:grid-cols-2 2xl:grid-cols-3">
+        <ul className="mt-3 grid grid-cols-1 gap-2 md:grid-cols-2 2xl:grid-cols-3">
           {rows.map((r) => {
             const p = players.get(r.playerId);
             const t = teams.get(r.teamId);
             return (
               <li key={r.saleId} className="flex items-center gap-3 rounded-xl bg-white/[0.04] px-3 py-2">
                 <span className="relative size-10 shrink-0 overflow-hidden rounded-lg ring-1 ring-white/10">
-                  <PlayerPhoto src={p?.photo ?? null} name={p?.name ?? r.playerId} sizes="48px" stage />
+                  <PlayerPhoto src={p?.photo ?? null} name={p?.name ?? r.playerId} sizes="48px" stage framing={p?.framing} zoom={false} />
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm font-bold uppercase">{p?.name ?? r.playerId}</span>
@@ -364,11 +442,24 @@ function RecentSales({
   );
 }
 
-function StatusControls({ status, busy, onAction }: { status: AuctionSnapshot["status"]; busy: boolean; onAction: (a: "start" | "pause" | "resume" | "complete") => void }) {
+/** Start and complete are super-admin actions; any auctioneer can pause and resume. */
+function StatusControls({
+  status,
+  busy,
+  superAdmin,
+  poolReady,
+  onAction,
+}: {
+  status: AuctionSnapshot["status"];
+  busy: boolean;
+  superAdmin: boolean;
+  poolReady: boolean;
+  onAction: (a: "start" | "pause" | "resume" | "complete") => void;
+}) {
   return (
     <>
-      {status === "NOT_STARTED" && (
-        <button type="button" disabled={busy} onClick={() => onAction("start")} className="btn-gold">
+      {status === "NOT_STARTED" && superAdmin && (
+        <button type="button" disabled={busy || !poolReady} title={poolReady ? undefined : "Load the Victory Cup pool first."} onClick={() => onAction("start")} className="btn-gold">
           <Play className="size-4" aria-hidden="true" /> Start auction
         </button>
       )}
@@ -382,7 +473,7 @@ function StatusControls({ status, busy, onAction }: { status: AuctionSnapshot["s
           <Play className="size-4" aria-hidden="true" /> Resume
         </button>
       )}
-      {(status === "ACTIVE" || status === "PAUSED") && (
+      {(status === "ACTIVE" || status === "PAUSED") && superAdmin && (
         <button type="button" disabled={busy} onClick={() => onAction("complete")} className="btn-ghost">
           <Trophy className="size-4" aria-hidden="true" /> Complete
         </button>
@@ -393,16 +484,17 @@ function StatusControls({ status, busy, onAction }: { status: AuctionSnapshot["s
 
 function Stats({ s }: { s: AuctionSnapshot }) {
   const items: [string, string][] = [
-    ["TOTAL PLAYERS", String(s.counts.pool)],
+    ["AUCTION PLAYERS", String(s.counts.pool)],
     ["SOLD", String(s.counts.sold)],
-    ["AVAILABLE", String(s.counts.available)],
+    ["REMAINING", String(s.counts.available)],
     ["UNSOLD", String(s.counts.unsold)],
     ["SLOTS FILLED", `${s.counts.filledSlots} / ${s.counts.totalSlots}`],
+    ["SQUAD MEMBERS", `${s.counts.squadMembers} / ${s.counts.squadCapacity}`],
     ["TOTAL SPENT", inr(s.counts.spent)],
-    ["BUDGET LEFT", inr(s.counts.combinedRemaining)],
+    ["PURSES LEFT", inr(s.counts.combinedRemaining)],
   ];
   return (
-    <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-7">
+    <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-8">
       {items.map(([label, value]) => (
         <div key={label} className="rounded-2xl border border-white/10 bg-[#0b1222]/80 px-4 py-3">
           <dt className="text-[10px] font-bold tracking-[0.18em] text-white/45">{label}</dt>
@@ -413,27 +505,46 @@ function Stats({ s }: { s: AuctionSnapshot }) {
   );
 }
 
-function SetupPanel({ s, busy, onLoad }: { s: AuctionSnapshot; busy: boolean; onLoad: () => void }) {
+function SetupPanel({ s, busy, superAdmin, onLoad }: { s: AuctionSnapshot; busy: boolean; superAdmin: boolean; onLoad: () => void }) {
+  const loaded = s.tournament === TOURNAMENT_ID && s.counts.pool > 0;
+  // Until the Victory Cup pool is loaded, show the teams and icons that loading will write.
+  const icons = loaded
+    ? s.teams.map((t) => ({ id: t.id, team: t, short: t.short, icon: t.icon?.name ?? "—" }))
+    : configTeams.map((t) => ({ id: t.slug, team: { name: t.name, logo: t.logo ?? "", monogram: t.monogram }, short: t.short, icon: t.icon }));
   const needed = s.teams.length * s.rules.playersPerTeam;
+  const r = s.rules;
   return (
     <section className="rounded-2xl border border-gold/30 bg-gold/[0.06] p-4">
       <h2 className="section-title">SET UP</h2>
-      <p className="mt-2 text-sm text-white/75">
-        Rules from the database: {s.teams.length} teams · {s.rules.playersPerTeam} auction players each + 1 pre-assigned icon · budget {inr(s.rules.teamBudget)} · any whole-rupee price from {inr(s.rules.minimumBid)} to {inr(s.rules.maximumBid)}.
-      </p>
+      {loaded ? (
+        <p className="mt-2 text-sm text-white/75">
+          Rules in the database: {s.teams.length} teams · {r.playersPerTeam} auction players each + 1 pre-assigned icon · purse {inr(r.teamBudget)} · base {inr(r.minimumBid)} · bids +
+          {inr(r.bidIncrementSmall)} up to {inr(r.bidIncrementThreshold)}, then +{inr(r.bidIncrementLarge)}.
+        </p>
+      ) : (
+        <p className="mt-2 text-sm text-white/75">
+          Loading the pool copies the {victoryCup.totalPlayers} Victory Cup players (name, role, photo) from the player sheet, sets up the {victoryCup.totalTeams} teams with their
+          icon players, and writes the auction rules. Everything is locked when the auction starts.
+        </p>
+      )}
       <p className="mt-1 text-sm text-white/75">
-        Pool: <b className={s.counts.pool === needed ? "text-emerald-300" : "text-amber-300"}>{s.counts.pool}</b> of {needed} needed. Loading copies the current registrations (name, type, photo) and locks them when the auction starts.
+        Pool: <b className={loaded && s.counts.pool === needed ? "text-emerald-300" : "text-amber-300"}>{loaded ? s.counts.pool : 0}</b> of{" "}
+        {loaded ? needed : victoryCup.totalPlayers} auction players · {victoryCup.iconPlayers} icon players · {victoryCup.totalPlayers + victoryCup.iconPlayers} squad members in all.
       </p>
-      <button type="button" disabled={busy} onClick={onLoad} className="btn-gold mt-3">
-        <RefreshCw className="size-4" aria-hidden="true" /> {s.counts.pool ? "Reload pool from registrations" : "Load pool from registrations"}
-      </button>
-      <h3 className="mt-5 text-[11px] font-bold tracking-[0.2em] text-white/50">ICON PLAYERS (READ-ONLY)</h3>
-      <ul className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-        {s.teams.map((t) => (
+      {superAdmin ? (
+        <button type="button" disabled={busy} onClick={onLoad} className="btn-gold mt-3">
+          <RefreshCw className="size-4" aria-hidden="true" /> {loaded ? "Reload Victory Cup pool" : "Load Victory Cup pool"}
+        </button>
+      ) : (
+        <p className="mt-3 text-xs text-white/50">A super admin loads the pool and starts the auction.</p>
+      )}
+      <h3 className="mt-5 text-[11px] font-bold tracking-[0.2em] text-white/50">ICON PLAYERS (PRE-ASSIGNED, NOT AUCTIONED)</h3>
+      <ul className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+        {icons.map((t) => (
           <li key={t.id} className="flex items-center gap-2 rounded-xl bg-white/[0.04] px-3 py-2 text-sm">
-            <TeamLogo team={t} className="size-7 text-xs" />
-            <span className="font-bold">{t.name}</span>
-            <span className="ml-auto truncate text-gold-light">{t.icon?.name ?? "—"}</span>
+            <TeamLogo team={t.team} className="size-7 text-xs" />
+            <span className="min-w-0 truncate font-bold">{t.short}</span>
+            <span className="ml-auto truncate text-gold-light">{t.icon}</span>
           </li>
         ))}
       </ul>
@@ -441,7 +552,7 @@ function SetupPanel({ s, busy, onLoad }: { s: AuctionSnapshot; busy: boolean; on
   );
 }
 
-function PlayerSelector({ s, teams, disabled, onSelect }: { s: AuctionSnapshot; teams: Map<string, AuctionTeamView>; disabled: boolean; onSelect: (id: string) => void }) {
+function PlayerSelector({ s, teams, disabled, locked, onSelect }: { s: AuctionSnapshot; teams: Map<string, AuctionTeamView>; disabled: boolean; locked: boolean; onSelect: (id: string) => void }) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<(typeof STATUS_FILTERS)[number]>("AVAILABLE");
   const list = useMemo(() => {
@@ -454,6 +565,7 @@ function PlayerSelector({ s, teams, disabled, onSelect }: { s: AuctionSnapshot; 
     <section aria-labelledby="selector-heading" className="flex max-h-[760px] flex-col rounded-2xl border border-white/10 bg-[#0b1222]/80">
       <div className="space-y-3 border-b border-white/10 p-4">
         <h2 id="selector-heading" className="section-title">SELECT PLAYER</h2>
+        {locked && <p className="text-[11px] text-amber-200/80">Bids are open on the player on screen: sell or undo the bids before moving on.</p>}
         <label className="flex h-11 items-center gap-2 rounded-xl border border-white/15 bg-white/5 px-3 focus-within:border-gold">
           <Search className="size-4 text-gold" aria-hidden="true" />
           <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search by name" aria-label="Search players" className="h-full min-w-0 flex-1 bg-transparent text-sm outline-none" />
@@ -490,11 +602,13 @@ function PlayerSelector({ s, teams, disabled, onSelect }: { s: AuctionSnapshot; 
                 )}
               >
                 <span className="relative size-11 shrink-0 overflow-hidden rounded-lg bg-[#0b1220] ring-1 ring-white/10">
-                  <PlayerPhoto src={p.photo} name={p.name} sizes="48px" stage />
+                  <PlayerPhoto src={p.photo} name={p.name} sizes="48px" stage framing={p.framing} zoom={false} />
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm font-bold uppercase">{p.name}</span>
-                  <span className="block text-[10px] font-bold tracking-[0.14em] text-gold-light/70">{roleText(p.role)}</span>
+                  <span className="block text-[10px] font-bold tracking-[0.14em] text-gold-light/70">
+                    <span className="text-white/40 tabular-nums">#{p.order}</span> {roleText(p.role)}
+                  </span>
                 </span>
                 <PlayerStatus p={p} team={p.teamId ? teams.get(p.teamId) : undefined} />
               </button>
@@ -512,54 +626,103 @@ function PlayerStatus({ p, team }: { p: AuctionPlayerView; team?: AuctionTeamVie
   return <span className="rounded-full bg-emerald-400/10 px-2 py-0.5 text-[10px] font-bold text-emerald-300">AVAILABLE</span>;
 }
 
-function SalePanel({
+/** Players in auction order; the next player is the next AVAILABLE one, then UNSOLD ones for a later round. */
+function neighbours(order: AuctionPlayerView[], index: number) {
+  const open = (p: AuctionPlayerView) => p.status !== "SOLD";
+  const after = [...order.slice(index + 1), ...order.slice(0, Math.max(0, index))];
+  const next = after.find((p) => p.status === "AVAILABLE") ?? after.find((p) => p.status === "UNSOLD") ?? null;
+  const prev = index > 0 ? [...order.slice(0, index)].reverse().find(open) ?? null : null;
+  return { next, prev };
+}
+
+const BID_BLOCK: Partial<Record<SaleRejection, (t: AuctionTeamView) => string>> = {
+  ALREADY_LEADING: () => "HIGHEST BID",
+  TEAM_FULL: () => "SQUAD FULL",
+  INSUFFICIENT_BUDGET: (t) => `MAX ${inr(t.maxNextPrice)}`,
+  RESERVE_VIOLATION: (t) => (t.maxNextPrice ? `MAX ${inr(t.maxNextPrice)}` : "NO PURSE"),
+  PRICE_ABOVE_MAXIMUM: () => "OVER LIMIT",
+};
+
+function BiddingPanel({
   s,
   current,
   teams,
-  disabled,
+  busy,
+  onSelect,
+  onBid,
+  onUndoBid,
   onSell,
   onUnsold,
-  onNext,
 }: {
   s: AuctionSnapshot;
   current: AuctionPlayerView | null;
   teams: Map<string, AuctionTeamView>;
-  disabled: boolean;
-  onSell: (team: AuctionTeamView, price: number) => void;
+  busy: boolean;
+  onSelect: (player: AuctionPlayerView) => void;
+  onBid: (team: AuctionTeamView, amount: number) => Promise<boolean>;
+  onUndoBid: (bidId: string) => void;
+  onSell: () => void;
   onUnsold: () => void;
-  onNext: () => void;
 }) {
+  const order = useMemo(() => [...s.players].sort((a, b) => a.order - b.order), [s.players]);
+  const active = s.status === "ACTIVE";
+  const b = s.bidding;
+  const bidsOpen = b.open && b.bids.length > 0;
+
   if (!current) {
+    const first = order.find((p) => p.status === "AVAILABLE") ?? order.find((p) => p.status === "UNSOLD");
     return (
       <section className="grid min-h-[420px] place-items-center rounded-2xl border border-dashed border-white/15 bg-[#0b1222]/60 p-8 text-center">
         <div>
           <Gavel className="mx-auto size-10 text-gold/70" aria-hidden="true" />
-          <p className="mt-4 text-lg font-bold">No player on the presenter screen</p>
-          <p className="mt-1 text-sm text-white/55">Pick a player from the list, or send the next available one.</p>
-          <button type="button" disabled={disabled} onClick={onNext} className="btn-gold mt-5">
-            Next available player
+          <p className="mt-4 text-lg font-bold">No player on screen</p>
+          <p className="mt-1 text-sm text-white/55">
+            {active ? "Pick a player from the list, or put up the next one in auction order." : "Players can be put up once the auction is running."}
+          </p>
+          <button type="button" disabled={!active || busy || !first} onClick={() => first && onSelect(first)} className="btn-gold mt-5">
+            {first ? `Put up ${first.name}` : order.length ? "No players left" : "Pool not loaded yet"}
           </button>
         </div>
       </section>
     );
   }
 
+  const index = order.findIndex((p) => p.id === current.id);
+  const { next, prev } = neighbours(order, index);
+  const canMove = active && !busy && !bidsOpen;
+  const moveHint = bidsOpen ? "Finish this player first: sell to the highest bidder or undo the bids." : !active ? "The auction is not running." : undefined;
   const soldTeam = current.teamId ? teams.get(current.teamId) : undefined;
+  const leader = b.highest ? teams.get(b.highest.teamId) : undefined;
 
   return (
-    <section aria-labelledby="sale-heading" className="grid gap-5 rounded-2xl border border-white/10 bg-[#0b1222]/80 p-5 lg:grid-cols-[minmax(0,300px)_minmax(0,1fr)]">
+    <section aria-labelledby="bidding-heading" className="grid gap-5 rounded-2xl border border-white/10 bg-[#0b1222]/80 p-5 lg:grid-cols-[minmax(0,280px)_minmax(0,1fr)]">
       <div>
-        <h2 id="sale-heading" className="section-title">ON THE PRESENTER NOW</h2>
-        <div className="relative mt-3 aspect-[4/5] overflow-hidden rounded-2xl bg-[#0b1220] ring-2 ring-gold/60">
-          <PlayerPhoto src={current.photo} name={current.name} sizes="300px" stage />
+        <h2 id="bidding-heading" className="section-title flex items-center justify-between gap-2 whitespace-nowrap">
+          ON SCREEN
+          <span className="rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] tracking-[0.14em] whitespace-nowrap text-white tabular-nums">
+            PLAYER {index + 1} / {order.length}
+          </span>
+        </h2>
+        <div className="relative mx-auto mt-3 aspect-[4/5] w-full max-w-72 overflow-hidden rounded-2xl bg-[#0b1220] ring-2 ring-gold/60 lg:max-w-none">
+          <PlayerPhoto src={current.photo} name={current.name} sizes="288px" stage framing={current.framing} />
         </div>
-        <p className="mt-3 text-2xl font-black uppercase leading-tight">{current.name}</p>
-        <p className="mt-1 flex items-center gap-2 text-xs font-bold tracking-[0.18em] text-gold-light">
+        <p className="mt-3 text-2xl leading-tight font-black uppercase">{current.name}</p>
+        <p className="mt-1 flex flex-wrap items-center gap-2 text-xs font-bold tracking-[0.18em] text-gold-light">
           {roleText(current.role)} <PlayerStatus p={current} team={soldTeam} />
         </p>
-        <button type="button" disabled={disabled} onClick={onNext} className="btn-ghost mt-4 w-full justify-center">
-          Next available player
-        </button>
+        <p className="mt-2 text-xs font-semibold text-white/55">
+          Base price <b className="text-white tabular-nums">{inr(current.basePrice)}</b>
+          {b.lotNumber > 0 && <span className="text-white/35"> · lot {b.lotNumber}</span>}
+        </p>
+        <div className="mt-4 grid grid-cols-2 gap-2">
+          <button type="button" disabled={!canMove || !prev} title={moveHint} onClick={() => prev && onSelect(prev)} className="btn-ghost justify-center">
+            <ChevronLeft className="size-4" aria-hidden="true" /> Previous
+          </button>
+          <button type="button" disabled={!canMove || !next} title={moveHint} onClick={() => next && onSelect(next)} className="btn-ghost justify-center">
+            Next <ChevronRight className="size-4" aria-hidden="true" />
+          </button>
+        </div>
+        {bidsOpen && <p className="mt-2 text-[11px] text-white/45">{moveHint}</p>}
       </div>
 
       {current.status === "SOLD" ? (
@@ -568,126 +731,198 @@ function SalePanel({
             <p className="text-sm font-extrabold tracking-[0.3em] text-gold-light">SOLD</p>
             {soldTeam && <TeamLogo team={soldTeam} className="mx-auto mt-3 size-16 text-lg" />}
             <p className="mt-3 text-2xl font-black">{soldTeam?.name}</p>
-            <p className="mt-1 text-4xl font-black tabular-nums text-gold-light">{inr(current.price ?? 0)}</p>
-            <p className="mt-4 text-sm text-white/55">Select the next player when the presenter is ready.</p>
+            <p className="mt-1 text-4xl font-black text-gold-light tabular-nums">{inr(current.price ?? 0)}</p>
+            <button type="button" disabled={!canMove || !next} onClick={() => next && onSelect(next)} className="btn-gold mt-5">
+              Next player <ChevronRight className="size-4" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+      ) : !b.open ? (
+        <div className="grid place-items-center rounded-2xl bg-white/[0.04] p-6 text-center">
+          <div>
+            <p className={cn("text-sm font-extrabold tracking-[0.3em]", current.status === "UNSOLD" ? "text-amber-200" : "text-white/70")}>
+              {current.status === "UNSOLD" ? "UNSOLD · BACK IN THE POOL" : "BIDDING CLOSED"}
+            </p>
+            <p className="mt-2 text-sm text-white/55">
+              {current.status === "UNSOLD" ? "Put up the next player, or this one again later for a second round." : "Put this player up again to reopen bidding."}
+            </p>
+            <div className="mt-5 flex flex-wrap justify-center gap-2">
+              <button type="button" disabled={!active || busy} onClick={() => onSelect(current)} className="btn-ghost">
+                <RotateCcw className="size-4" aria-hidden="true" /> Put up again
+              </button>
+              <button type="button" disabled={!canMove || !next} onClick={() => next && onSelect(next)} className="btn-gold">
+                Next player <ChevronRight className="size-4" aria-hidden="true" />
+              </button>
+            </div>
           </div>
         </div>
       ) : (
-        // Keyed by player: a fresh form (no team, minimum price) for every player.
-        <SaleForm key={current.id} s={s} current={current} teams={teams} disabled={disabled} onSell={onSell} onUnsold={onUnsold} />
+        // Keyed by lot: a fresh team choice for every bidding round.
+        <BidDesk key={b.lotId} s={s} current={current} leader={leader} busy={busy} onBid={onBid} onUndoBid={onUndoBid} onSell={onSell} onUnsold={onUnsold} />
       )}
     </section>
   );
 }
 
-function SaleForm({
+function BidDesk({
   s,
   current,
-  teams,
-  disabled,
+  leader,
+  busy,
+  onBid,
+  onUndoBid,
   onSell,
   onUnsold,
 }: {
   s: AuctionSnapshot;
   current: AuctionPlayerView;
-  teams: Map<string, AuctionTeamView>;
-  disabled: boolean;
-  onSell: (team: AuctionTeamView, price: number) => void;
+  leader: AuctionTeamView | undefined;
+  busy: boolean;
+  onBid: (team: AuctionTeamView, amount: number) => Promise<boolean>;
+  onUndoBid: (bidId: string) => void;
+  onSell: () => void;
   onUnsold: () => void;
 }) {
+  const b = s.bidding;
+  const active = s.status === "ACTIVE";
   const [teamId, setTeamId] = useState<string | null>(null);
-  const [price, setPrice] = useState<number>(s.rules.minimumBid);
-  const team = teamId ? teams.get(teamId) ?? null : null;
-  const pos = team ? teamPosition(s.rules, { initialBudget: team.initialBudget, spent: team.spent, purchased: team.purchased }) : null;
-  const rejection = team
-    ? checkSale({
-        rules: s.rules,
-        status: s.status,
-        currentPlayerId: s.currentPlayerId,
-        player: { id: current.id, status: current.status },
-        team: { initialBudget: team.initialBudget, spent: team.spent, purchased: team.purchased },
-        price,
-      })
-    : null;
+  const amount = b.nextAmount ?? current.basePrice;
+  const blocks = useMemo(
+    () =>
+      new Map(
+        s.teams.map((t) => [
+          t.id,
+          checkBid({
+            rules: s.rules,
+            status: s.status,
+            currentPlayerId: s.currentPlayerId,
+            lotOpen: b.open,
+            player: { id: current.id, status: current.status, basePrice: current.basePrice },
+            highest: b.highest,
+            teamId: t.id,
+            team: { initialBudget: t.initialBudget, spent: t.spent, purchased: t.purchased },
+            amount,
+          }),
+        ]),
+      ),
+    [s, b, current, amount],
+  );
+  const team = teamId ? s.teams.find((t) => t.id === teamId) ?? null : null;
+  const blocked = team ? blocks.get(team.id) ?? null : null;
+  const canBid = active && !busy && !!team && !blocked;
+
+  async function confirmBid() {
+    if (!team || !canBid) return;
+    if (await onBid(team, amount)) setTeamId(null); // the next bid needs a fresh choice of team
+  }
 
   return (
-    <div className="flex flex-col">
-      <fieldset disabled={disabled}>
-        <legend className="text-[11px] font-bold tracking-[0.2em] text-white/50">WINNING TEAM</legend>
-        <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4" role="radiogroup" aria-label="Winning team">
+    <div className="flex min-w-0 flex-col">
+      <div className={cn("flex flex-wrap items-end justify-between gap-4 rounded-2xl p-4", b.highest ? "bg-gold/10 ring-1 ring-gold/40" : "bg-white/[0.04]")} aria-live="polite">
+        <div>
+          <p className="text-[11px] font-bold tracking-[0.2em] text-white/55">{b.highest ? "HIGHEST BID" : "OPENING BID"}</p>
+          <p className="text-5xl leading-none font-black text-gold-light tabular-nums">{inr(b.highest?.amount ?? current.basePrice)}</p>
+          <p className="mt-2 flex items-center gap-2 text-sm font-bold">
+            {leader ? (
+              <>
+                <TeamLogo team={leader} className="size-6 text-[8px]" /> {leader.name}
+              </>
+            ) : (
+              <span className="text-white/55">No bids yet</span>
+            )}
+          </p>
+        </div>
+        <div className="text-right">
+          <p className="text-[11px] font-bold tracking-[0.2em] text-white/55">{b.highest ? "NEXT BID" : "FIRST BID"}</p>
+          <p className="text-3xl font-black tabular-nums">{inr(amount)}</p>
+          <p className="text-[11px] text-white/45">
+            +{inr(s.rules.bidIncrementSmall)} up to {inr(s.rules.bidIncrementThreshold)}, then +{inr(s.rules.bidIncrementLarge)}
+          </p>
+        </div>
+      </div>
+
+      <fieldset disabled={!active || busy} className="mt-4">
+        <legend className="text-[11px] font-bold tracking-[0.2em] text-white/50">BIDDING TEAM</legend>
+        <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4" role="radiogroup" aria-label="Bidding team">
           {s.teams.map((t) => {
-            const full = t.slotsLeft === 0;
+            const block = blocks.get(t.id) ?? null;
+            const isLeader = b.highest?.teamId === t.id;
             const selected = t.id === teamId;
+            const reason = block ? (BID_BLOCK[block]?.(t) ?? null) : null;
             return (
               <button
                 key={t.id}
                 type="button"
                 role="radio"
                 aria-checked={selected}
-                disabled={full}
+                disabled={!!block}
                 onClick={() => setTeamId(t.id)}
                 className={cn(
-                  "flex flex-col items-center gap-1 rounded-xl border px-2 py-2.5 text-center transition-colors disabled:opacity-35",
-                  selected ? "border-gold bg-gold/15" : "border-white/10 bg-white/[0.03] hover:border-gold/50",
+                  "relative flex flex-col items-center gap-1 rounded-xl border px-2 py-2.5 text-center transition-colors disabled:cursor-not-allowed",
+                  isLeader ? "border-gold bg-gold/15" : selected ? "border-emerald-300 bg-emerald-400/15" : "border-white/10 bg-white/[0.03] hover:border-gold/50",
+                  block && !isLeader && "opacity-40",
                 )}
               >
-                <TeamLogo team={t} className="size-9 text-xs" />
-                <span className="w-full truncate text-xs font-black">{t.name}</span>
-                <span className="text-[10px] font-semibold tabular-nums text-white/55">{full ? "FULL" : `${inr(t.remaining)} · ${t.slotsLeft} left`}</span>
+                <TeamLogo team={t} className="size-10 text-xs" />
+                <span className="w-full truncate text-xs font-black">{t.short}</span>
+                <span className="text-[10px] font-semibold text-white/60 tabular-nums">
+                  {inr(t.remaining)} · {t.purchased}/{s.rules.playersPerTeam}
+                </span>
+                <span className={cn("text-[10px] font-bold tracking-wider tabular-nums", isLeader ? "text-gold-light" : block ? "text-red-200" : "text-white/40")}>
+                  {reason ?? `MAX ${inr(t.maxNextPrice)}`}
+                </span>
               </button>
             );
           })}
         </div>
-
-        <label htmlFor="sale-price" className="mt-5 block text-[11px] font-bold tracking-[0.2em] text-white/50">
-          FINAL SALE PRICE (₹{s.rules.minimumBid.toLocaleString("en-IN")} – ₹{s.rules.maximumBid.toLocaleString("en-IN")}, ANY WHOLE RUPEE)
-        </label>
-        <div className="mt-2 flex items-center rounded-xl border border-white/15 bg-white/5 focus-within:border-gold">
-          <span className="pl-4 text-3xl font-black text-gold-light" aria-hidden="true">
-            ₹
-          </span>
-          <input
-            id="sale-price"
-            type="number"
-            inputMode="numeric"
-            min={s.rules.minimumBid}
-            max={pos?.canBuy ? pos.maxNextPrice : s.rules.maximumBid}
-            step={1}
-            value={Number.isFinite(price) ? price : ""}
-            onChange={(e) => setPrice(e.target.value === "" ? Number.NaN : Number(e.target.value))}
-            className="h-14 w-full min-w-0 bg-transparent px-2 text-3xl font-black tabular-nums outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-          />
-        </div>
       </fieldset>
 
-      <dl className="mt-4 grid grid-cols-2 gap-2 text-sm sm:grid-cols-4">
-        <Info label="REMAINING BUDGET" value={pos ? inr(pos.remaining) : "—"} />
-        <Info label="SLOTS LEFT" value={pos ? `${pos.slotsLeft} of ${s.rules.playersPerTeam}` : "—"} />
-        <Info label="RESERVE AFTER SALE" value={pos ? inr(Math.max(0, pos.slotsLeft - 1) * s.rules.minimumBid) : "—"} />
-        <Info label="MAX PERMITTED" value={pos ? (pos.canBuy ? inr(pos.maxNextPrice) : "—") : "—"} highlight />
-      </dl>
-
-      <p className={cn("mt-3 min-h-5 text-sm font-semibold", rejection ? "text-red-300" : "text-emerald-300")} aria-live="polite">
-        {!team ? "Choose the winning team." : rejection ? describeRejection(rejection, s.rules, pos ?? undefined) : `Ready: ${team.name} will have ${inr((pos?.remaining ?? 0) - price)} left.`}
+      <p className={cn("mt-3 min-h-5 text-sm font-semibold", blocked ? "text-red-300" : "text-white/60")} aria-live="polite">
+        {!active
+          ? "Bidding is paused. Resume the auction to continue."
+          : !team
+            ? "Choose the team that is bidding, then confirm."
+            : blocked
+              ? describeRejection(blocked, s.rules, teamPosition(s.rules, { initialBudget: team.initialBudget, spent: team.spent, purchased: team.purchased }))
+              : `${team.name} bids ${inr(amount)} and would have ${inr(team.remaining - amount)} left if they win.`}
       </p>
 
-      <div className="mt-auto flex flex-wrap gap-3 pt-4">
-        <button type="button" disabled={disabled || !team || !!rejection} onClick={() => team && onSell(team, price)} className="btn-gold h-14 flex-1 justify-center text-lg">
-          <Gavel className="size-5" aria-hidden="true" /> CONFIRM SOLD
+      <button type="button" disabled={!canBid} onClick={confirmBid} className="btn-gold mt-3 h-14 justify-center text-lg">
+        <Gavel className="size-5" aria-hidden="true" />
+        {b.highest ? "CONFIRM BID" : "START BIDDING"} {inr(amount)}
+        {team ? ` — ${team.short}` : ""}
+      </button>
+
+      <div className="mt-3 grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto_auto]">
+        <button type="button" disabled={!active || busy || !b.highest} onClick={onSell} className="btn-ghost h-12 justify-center border-gold/60 text-gold-light">
+          <Trophy className="size-4" aria-hidden="true" />
+          {b.highest && leader ? `SOLD to ${leader.short} · ${inr(b.highest.amount)}` : "SOLD"}
         </button>
-        <button type="button" disabled={disabled} onClick={onUnsold} className="btn-ghost h-14 justify-center">
-          <UserX className="size-5" aria-hidden="true" /> Mark unsold
+        <button type="button" disabled={(s.status !== "ACTIVE" && s.status !== "PAUSED") || busy || !b.highest} onClick={() => b.highest && onUndoBid(b.highest.bidId)} className="btn-ghost h-12 justify-center">
+          <Undo2 className="size-4" aria-hidden="true" /> Undo last bid
+        </button>
+        <button type="button" disabled={!active || busy || b.bids.length > 0} title={b.bids.length ? "Only possible when nobody has bid." : undefined} onClick={onUnsold} className="btn-ghost h-12 justify-center">
+          <UserX className="size-4" aria-hidden="true" /> Unsold
         </button>
       </div>
-    </div>
-  );
-}
 
-function Info({ label, value, highlight = false }: { label: string; value: string; highlight?: boolean }) {
-  return (
-    <div className={cn("rounded-xl px-3 py-2", highlight ? "bg-gold/15" : "bg-white/[0.04]")}>
-      <dt className="text-[9px] font-bold tracking-[0.16em] text-white/45">{label}</dt>
-      <dd className={cn("mt-0.5 text-lg font-black tabular-nums", highlight && "text-gold-light")}>{value}</dd>
+      <div className="mt-4 rounded-xl bg-white/[0.03] p-3">
+        <h3 className="text-[11px] font-bold tracking-[0.2em] text-white/50">BIDS ON THIS PLAYER · {b.bids.length}</h3>
+        <ol className="mt-2 max-h-40 space-y-1 overflow-y-auto pr-1 text-sm">
+          {!b.bids.length && <li className="text-white/35">No bids yet.</li>}
+          {b.bids.map((bid, i) => {
+            const t = s.teams.find((x) => x.id === bid.teamId);
+            return (
+              <li key={bid.bidId} className={cn("flex items-center gap-2", i > 0 && "text-white/55")}>
+                <span className="w-16 font-black tabular-nums">{inr(bid.amount)}</span>
+                {t && <TeamLogo team={t} className="size-5 text-[7px]" />}
+                <span className="min-w-0 flex-1 truncate font-semibold">{t?.name ?? bid.teamId}</span>
+                <span className="text-[11px] text-white/35 tabular-nums">{new Date(bid.at).toLocaleTimeString("en-IN", { hour12: false })}</span>
+              </li>
+            );
+          })}
+        </ol>
+      </div>
     </div>
   );
 }
@@ -706,6 +941,7 @@ function CorrectionsPanel({
   detail,
   players,
   teams,
+  superAdmin,
   canCorrect,
   onCorrect,
   onReopen,
@@ -714,6 +950,7 @@ function CorrectionsPanel({
   detail: AuctionAdminDetail | null;
   players: Map<string, AuctionPlayerView>;
   teams: Map<string, AuctionTeamView>;
+  superAdmin: boolean;
   canCorrect: boolean;
   onCorrect: (sale: CorrectableSale) => void;
   onReopen: (player: AuctionPlayerView) => void;
@@ -728,6 +965,7 @@ function CorrectionsPanel({
       (!q || normalizeForSearch(players.get(h.playerId)?.name ?? "").includes(q) || normalizeForSearch(teams.get(h.teamId)?.name ?? "").includes(q)),
   );
   const unsold = s.players.filter((p) => p.status === "UNSOLD");
+  const running = s.status === "ACTIVE" || s.status === "PAUSED";
   const time = (at: string) => new Date(at).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
 
   return (
@@ -748,8 +986,10 @@ function CorrectionsPanel({
           </button>
         </div>
       </div>
-      {!canCorrect && s.status !== "ACTIVE" && s.status !== "PAUSED" && (
-        <p className="mt-2 text-xs text-white/45">{s.status === "COMPLETED" ? "The auction is completed: no more corrections." : "Corrections open once the auction starts."}</p>
+      {!superAdmin ? (
+        <p className="mt-2 text-xs text-white/45">Read-only: corrections and reopening players are super-admin actions.</p>
+      ) : (
+        !running && <p className="mt-2 text-xs text-white/45">{s.status === "COMPLETED" ? "The auction is completed: no more corrections." : "Corrections open once the auction starts."}</p>
       )}
 
       <div className="mt-3 grid gap-4 xl:grid-cols-[minmax(0,1fr)_320px]">
@@ -782,7 +1022,7 @@ function CorrectionsPanel({
                     <td className="md:py-2 md:pr-2">
                       <span className="flex items-center gap-2">
                         <span className="relative size-8 shrink-0 overflow-hidden rounded-lg ring-1 ring-white/10">
-                          <PlayerPhoto src={player?.photo ?? null} name={player?.name ?? h.playerId} sizes="40px" stage />
+                          <PlayerPhoto src={player?.photo ?? null} name={player?.name ?? h.playerId} sizes="40px" stage framing={player?.framing} zoom={false} />
                         </span>
                         <span className={cn("font-bold uppercase", !live && "line-through decoration-white/30")}>{player?.name ?? h.playerId}</span>
                       </span>
@@ -834,7 +1074,7 @@ function CorrectionsPanel({
 
         <div className="rounded-xl bg-white/[0.03] p-3">
           <h3 className="text-[11px] font-bold tracking-[0.2em] text-white/50">UNSOLD PLAYERS · {unsold.length}</h3>
-          <p className="mt-1 text-[11px] text-white/40">Unsold players can be selected again at any time. Reopen marks one AVAILABLE again.</p>
+          <p className="mt-1 text-[11px] text-white/40">Unsold players can be put up again at any time (second round). Reopen marks one AVAILABLE again.</p>
           <ul className="mt-2 max-h-[360px] space-y-1.5 overflow-y-auto pr-1">
             {!unsold.length && <li className="text-sm text-white/35">None.</li>}
             {unsold.map((p) => (
@@ -869,25 +1109,55 @@ const EVENT_TEXT: Record<string, string> = {
   PLAYER_REOPENED: "Reopened",
 };
 
+type LogEntry =
+  | { kind: "event"; key: string; at: string; e: AuctionAdminDetail["events"][number] }
+  | { kind: "bid"; key: string; at: string; b: AuctionAdminDetail["bids"][number] };
+
+/** Every recorded event and bid, newest first (bids that were undone stay listed, struck through). */
 function ActivityLog({ detail, players, teams }: { detail: AuctionAdminDetail | null; players: Map<string, AuctionPlayerView>; teams: Map<string, AuctionTeamView> }) {
+  const entries = useMemo<LogEntry[]>(() => {
+    if (!detail) return [];
+    const all: LogEntry[] = [
+      ...detail.events.map((e) => ({ kind: "event" as const, key: `e${e.id}`, at: e.at, e })),
+      ...detail.bids.map((b) => ({ kind: "bid" as const, key: `b${b.bidId}`, at: b.at, b })),
+    ];
+    return all.sort((a, b) => b.at.localeCompare(a.at)).slice(0, 200);
+  }, [detail]);
+  const time = (at: string) => new Date(at).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
   return (
     <section aria-labelledby="log-heading" className="rounded-2xl border border-white/10 bg-[#0b1222]/80 p-4">
       <h2 id="log-heading" className="section-title">AUDIT LOG</h2>
       <ol className="mt-3 max-h-[420px] space-y-1 overflow-y-auto pr-1 text-sm">
-        {!detail?.events.length && <li className="text-white/40">No activity yet.</li>}
-        {detail?.events.map((e) => (
-          <li key={e.id} className="flex gap-3 border-b border-white/5 py-1.5">
-            <span className="w-16 shrink-0 tabular-nums text-white/40">{new Date(e.at).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false })}</span>
-            <span className="min-w-0 flex-1">
-              <b className={cn(e.type === "PLAYER_SOLD" && "text-emerald-300", e.type === "SALE_REVERSED" && "text-red-300", e.type === "PLAYER_UNSOLD" && "text-amber-200")}>{EVENT_TEXT[e.type] ?? e.type}</b>
-              {e.playerId && <span className="uppercase"> · {players.get(e.playerId)?.name ?? e.playerId}</span>}
-              {e.teamId && <span> · {teams.get(e.teamId)?.name ?? e.teamId}</span>}
-              {e.amount != null && <span className="tabular-nums"> · {inr(e.amount)}</span>}
-              {typeof e.metadata?.reason === "string" && <span className="text-white/50"> · “{e.metadata.reason}”</span>}
-            </span>
-            <span className="shrink-0 text-xs text-white/35">{e.adminId}</span>
-          </li>
-        ))}
+        {!entries.length && <li className="text-white/40">No activity yet.</li>}
+        {entries.map((entry) =>
+          entry.kind === "event" ? (
+            <li key={entry.key} className="flex gap-3 border-b border-white/5 py-1.5">
+              <span className="w-16 shrink-0 tabular-nums text-white/40">{time(entry.at)}</span>
+              <span className="min-w-0 flex-1">
+                <b className={cn(entry.e.type === "PLAYER_SOLD" && "text-emerald-300", entry.e.type === "SALE_REVERSED" && "text-red-300", entry.e.type === "PLAYER_UNSOLD" && "text-amber-200")}>
+                  {EVENT_TEXT[entry.e.type] ?? entry.e.type}
+                </b>
+                {entry.e.playerId && <span className="uppercase"> · {players.get(entry.e.playerId)?.name ?? entry.e.playerId}</span>}
+                {entry.e.teamId && <span> · {teams.get(entry.e.teamId)?.name ?? entry.e.teamId}</span>}
+                {entry.e.amount != null && <span className="tabular-nums"> · {inr(entry.e.amount)}</span>}
+                {entry.e.metadata?.forced === true && <span className="text-amber-200"> · closed early</span>}
+                {typeof entry.e.metadata?.reason === "string" && <span className="text-white/50"> · “{entry.e.metadata.reason}”</span>}
+              </span>
+              <span className="shrink-0 text-xs text-white/35">{entry.e.adminId}</span>
+            </li>
+          ) : (
+            <li key={entry.key} className={cn("flex gap-3 border-b border-white/5 py-1.5", entry.b.retractedAt && "text-white/40")}>
+              <span className="w-16 shrink-0 tabular-nums text-white/40">{time(entry.at)}</span>
+              <span className="min-w-0 flex-1">
+                <b className={cn("text-sky-200", entry.b.retractedAt && "line-through decoration-white/40")}>Bid {inr(entry.b.amount)}</b>
+                <span> · {teams.get(entry.b.teamId)?.name ?? entry.b.teamId}</span>
+                <span className="uppercase"> · {players.get(entry.b.playerId)?.name ?? entry.b.playerId}</span>
+                {entry.b.retractedAt && <span className="text-red-200/80"> · undone by {entry.b.retractedBy}</span>}
+              </span>
+              <span className="shrink-0 text-xs text-white/35">{entry.b.adminId}</span>
+            </li>
+          ),
+        )}
       </ol>
     </section>
   );
@@ -910,7 +1180,7 @@ function ConfirmDialog({ dialog, s, busy, onClose, onConfirm }: { dialog: Exclud
       <Modal title="CONFIRM SALE" onClose={onClose} busy={busy}>
         <div className="flex items-center gap-4">
           <span className="relative size-20 shrink-0 overflow-hidden rounded-xl ring-1 ring-gold/50">
-            <PlayerPhoto src={dialog.player.photo} name={dialog.player.name} sizes="80px" stage />
+            <PlayerPhoto src={dialog.player.photo} name={dialog.player.name} sizes="80px" stage framing={dialog.player.framing} zoom={false} />
           </span>
           <div className="min-w-0">
             <p className="truncate text-xl font-black uppercase">{dialog.player.name}</p>
@@ -919,14 +1189,14 @@ function ConfirmDialog({ dialog, s, busy, onClose, onConfirm }: { dialog: Exclud
         </div>
         <div className="mt-5 flex items-center gap-3 rounded-2xl bg-gold/10 p-4">
           <TeamLogo team={dialog.team} className="size-12 text-sm" />
-          <div className="flex-1">
+          <div className="min-w-0 flex-1">
             <p className="text-xs font-bold tracking-[0.2em] text-white/60">SOLD TO</p>
-            <p className="text-lg font-black">{dialog.team.name}</p>
+            <p className="text-lg leading-tight font-black break-words">{dialog.team.name}</p>
           </div>
-          <p className="text-3xl font-black tabular-nums text-gold-light">{inr(dialog.price)}</p>
+          <p className="text-2xl font-black tabular-nums text-gold-light sm:text-3xl">{inr(dialog.price)}</p>
         </div>
         <p className="mt-3 text-sm text-white/70">
-          {dialog.team.name} will have <b>{inr(after)}</b> left and <b>{dialog.team.purchased + 1} / {s.rules.playersPerTeam}</b> auction players.
+          Highest bid. {dialog.team.name} will have <b>{inr(after)}</b> left and <b>{dialog.team.purchased + 1} / {s.rules.playersPerTeam}</b> auction players.
         </p>
         <DialogButtons busy={busy} confirmLabel="CONFIRM SOLD" onCancel={onClose} onConfirm={() => confirm()} />
       </Modal>
@@ -936,7 +1206,7 @@ function ConfirmDialog({ dialog, s, busy, onClose, onConfirm }: { dialog: Exclud
     return (
       <Modal title="MARK UNSOLD" onClose={onClose} busy={busy}>
         <p className="text-base">
-          Mark <b className="uppercase">{dialog.player.name}</b> as UNSOLD? They will not count towards any squad and stay eligible for a later round.
+          Nobody bid. Mark <b className="uppercase">{dialog.player.name}</b> as UNSOLD? They stay in the pool and can be put up again in a later round.
         </p>
         <DialogButtons busy={busy} confirmLabel="MARK UNSOLD" onCancel={onClose} onConfirm={() => confirm()} />
       </Modal>
@@ -965,13 +1235,50 @@ function ConfirmDialog({ dialog, s, busy, onClose, onConfirm }: { dialog: Exclud
       </Modal>
     );
   }
+  if (dialog.action === "complete") {
+    const ppt = s.rules.playersPerTeam;
+    const short = s.teams.filter((t) => t.purchased !== ppt);
+    const notSold = s.counts.pool - s.counts.sold;
+    if (notSold > 0 || short.length > 0) {
+      return (
+        <Modal title="CLOSE AUCTION EARLY" onClose={onClose} busy={busy}>
+          <p className="text-base">
+            The auction is not finished: <b>{notSold}</b> player{notSold === 1 ? " is" : "s are"} not sold and <b>{short.length}</b> team{short.length === 1 ? " has" : "s have"} fewer than {ppt}{" "}
+            auction players. Closing now is final: no more bids, sales or corrections.
+          </p>
+          {short.length > 0 && (
+            <p className="mt-2 text-sm text-white/60">
+              {short.map((t) => `${t.short} ${t.purchased}/${ppt}`).join(" · ")}
+            </p>
+          )}
+          <label htmlFor="close-reason" className="mt-4 block text-[11px] font-bold tracking-[0.2em] text-white/50">
+            REASON (REQUIRED, KEPT IN THE AUDIT LOG)
+          </label>
+          <textarea
+            id="close-reason"
+            data-autofocus
+            value={reason}
+            maxLength={300}
+            onChange={(e) => setReason(e.target.value)}
+            rows={3}
+            className="mt-2 w-full rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-sm outline-none focus:border-gold"
+            placeholder="e.g. Organisers agreed to finish with the remaining players unsold"
+          />
+          <DialogButtons busy={busy} danger disabled={!validReason(reason)} confirmLabel="CLOSE AUCTION EARLY" onCancel={onClose} onConfirm={() => confirm(reason)} />
+        </Modal>
+      );
+    }
+  }
   const copy: [string, string] = ({
-    loadPool: ["LOAD PLAYER POOL", "Copy the current registrations into the auction pool? This replaces any pool loaded earlier. It is locked once the auction starts."],
-    start: ["START AUCTION", "Start the auction? The player pool and icons are locked from this point."],
-    pause: ["PAUSE AUCTION", "Pause the auction? Selecting players and sales are blocked until you resume."],
+    loadPool: [
+      "LOAD VICTORY CUP POOL",
+      `Load the Victory Cup pool? This copies the ${victoryCup.totalPlayers} players from the Victory Cup player sheet, sets up the ${victoryCup.totalTeams} teams and their icon players, and writes the auction rules. It replaces any pool loaded earlier and is locked once the auction starts.`,
+    ],
+    start: ["START AUCTION", "Start the auction? The player pool, icon players and rules are locked from this point."],
+    pause: ["PAUSE AUCTION", "Pause the auction? Bids, sales and player changes are blocked until you resume."],
     resume: ["RESUME AUCTION", "Resume the auction?"],
-    complete: ["COMPLETE AUCTION", "Complete the auction? This is final: no more sales or corrections. It only succeeds when every player is sold and every team has a full squad."],
-  } satisfies Record<string, [string, string]>)[dialog.action];
+    complete: ["COMPLETE AUCTION", "Complete the auction? Every player is sold and every squad is full. This is final: no more sales or corrections."],
+  } satisfies Record<StatusAction, [string, string]>)[dialog.action];
   return (
     <Modal title={copy[0]} onClose={onClose} busy={busy}>
       <p className="text-base">{copy[1]}</p>

@@ -27,8 +27,8 @@ export function PlayerEmptyState({
     return (
       <EmptyState
         icon={UserPlus}
-        title="No players registered yet"
-        description="Registered players will appear here automatically once registrations are received."
+        title="No players listed yet"
+        description="The Victory Cup players will appear here automatically once the player list is published."
       />
     );
   }
@@ -36,8 +36,8 @@ export function PlayerEmptyState({
     return (
       <EmptyState
         icon={Users}
-        title={`No ${roleLabel?.toLowerCase() ?? "players"} registered yet`}
-        description="Players in this category will appear here as soon as they are registered."
+        title={`No ${roleLabel?.toLowerCase() ?? "players"} listed yet`}
+        description="Players in this category will appear here as soon as they are listed."
         action={reset}
       />
     );
@@ -49,7 +49,7 @@ export function PlayerEmptyState({
       description={
         query
           ? `No ${roleLabel ? roleLabel.toLowerCase() : "player"} matches “${query}”. Check the spelling or try another filter.`
-          : "No registered player matches this filter."
+          : "No player matches this filter."
       }
       action={reset}
     />

@@ -13,7 +13,7 @@ import type { Connection } from "./useAuctionLive";
 
 export const inr = formatInr;
 
-export const ROLE_TEXT: Record<PlayerRole, string> = { BATSMAN: "BATSMAN", BOWLER: "BOWLER", "ALL ROUNDER": "ALL-ROUNDER" };
+export const ROLE_TEXT: Record<PlayerRole, string> = { BATSMAN: "BATSMAN", BOWLER: "BOWLER", "ALL-ROUNDER": "ALL-ROUNDER", "WICKET-KEEPER": "WICKET-KEEPER" };
 export const roleText = (role: PlayerRole | null) => (role ? ROLE_TEXT[role] : "ROLE NOT LISTED");
 
 const STATUS_TEXT: Record<AuctionSnapshot["status"], string> = {
@@ -54,16 +54,17 @@ export function ConnectionPill({ connection, className }: { connection: Connecti
   );
 }
 
-/** Official team logo; monogram fallback if the file is missing or fails. */
-export function TeamLogo({ team, className }: { team: Pick<AuctionTeamView, "name" | "logo">; className?: string }) {
+/** Official team logo, shown whole (never cropped or stretched); the team's monogram if there is none or it fails. */
+export function TeamLogo({ team, className }: { team: Pick<AuctionTeamView, "name" | "logo"> & { monogram?: string }; className?: string }) {
   const [failed, setFailed] = useState(false);
+  const logo = !!team.logo && !failed;
   return (
-    <span className={cn("relative block shrink-0 overflow-hidden rounded-full bg-[#0b1220] ring-1 ring-gold/40", className)}>
-      {team.logo && !failed ? (
-        <Image src={team.logo} alt={`${team.name} logo`} fill sizes="96px" className="object-cover" onError={() => setFailed(true)} />
+    <span className={cn("relative block shrink-0 overflow-hidden rounded-[22%] ring-1 ring-gold/50", logo ? "bg-white" : "bg-[#0b1a44]", className)}>
+      {logo ? (
+        <Image src={team.logo} alt={`${team.name} logo`} fill sizes="96px" className="object-contain p-[6%]" onError={() => setFailed(true)} />
       ) : (
-        <span className="absolute inset-0 grid place-items-center text-[0.65em] font-black text-gold-light" aria-label={`${team.name} logo`}>
-          {initials(team.name)}
+        <span className="absolute inset-0 grid place-items-center text-[0.6em] font-black text-gold-light" role="img" aria-label={`${team.name} logo`}>
+          {team.monogram ?? initials(team.name)}
         </span>
       )}
     </span>

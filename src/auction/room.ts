@@ -12,17 +12,23 @@
  *   connected screen over WebSockets (hibernation API: idle sockets cost nothing).
  */
 import { teams as configTeams } from "../config/tournament";
+import { TOURNAMENT_ID, victoryCupRules } from "../config/victory-cup";
+import { VICTORY_PHOTO_FRAMING } from "../config/victory-cup-photo-framing";
 import type { PlayerRole } from "../types/player";
 import type { AuctionEnv, D1Database, D1PreparedStatement, DurableObjectState } from "./cf";
 import {
+  checkBid,
   checkCompletion,
   checkCorrection,
   checkSale,
+  checkSelect,
+  checkUnsold,
   correctionAction,
   correctionLedger,
   checkStart,
   describeRejection,
   describeTransition,
+  nextBid,
   teamPosition,
   transitionTarget,
   type AuctionPlayerStatus,
@@ -30,6 +36,7 @@ import {
   type AuctionStatus,
   type CompletionInput,
   validReason,
+  validRules,
 } from "./rules";
 import {
   BACKUP_ID,
@@ -44,7 +51,17 @@ import {
   type ResetInfo,
   type ResetOutcome,
 } from "./reset";
-import type { AuctionAdminDetail, AuctionCommand, AuctionEventView, AuctionSnapshot, AuctionTeamView, CommandResult, CorrectionKind, ResetRequest } from "./types";
+import type {
+  AuctionAdminDetail,
+  AuctionBidView,
+  AuctionCommand,
+  AuctionEventView,
+  AuctionSnapshot,
+  AuctionTeamView,
+  CommandResult,
+  CorrectionKind,
+  ResetRequest,
+} from "./types";
 
 declare const WebSocketPair: { new (): { 0: WebSocket; 1: WebSocket } };
 
@@ -63,6 +80,10 @@ const PRESENTER_EVENTS = [
   "AUCTION_RESUMED",
   "AUCTION_COMPLETED",
 ];
+/** Sold / unsold / correction announcements shown on the public screens. */
+const ACTIVITY_EVENTS = ["PLAYER_SOLD", "PLAYER_UNSOLD", "SALE_REVERSED", "SALE_CORRECTED", "PLAYER_REOPENED"];
+/** Lifecycle, pool and corrections: super-admins only. Auctioneers run the bidding (select, bid, sell, unsold, pause, resume). */
+const SUPER_ONLY = new Set<AuctionCommand["type"]>(["loadPool", "start", "complete", "correct", "undo", "reopen"]);
 const KEY = /^[A-Za-z0-9-]{16,64}$/;
 
 const now = () => new Date().toISOString();
@@ -97,6 +118,26 @@ function guard(db: D1Database, condition: string, ...params: unknown[]): D1Prepa
 const S = (col: string) => `(SELECT ${col} FROM auction_settings WHERE id = 1)`;
 const LIVE_COUNT = (team: string) => `(SELECT COUNT(*) FROM auction_sales WHERE team_id = ${team} AND reversed_at IS NULL)`;
 const LIVE_SPENT = (team: string) => `(SELECT COALESCE(SUM(sold_price), 0) FROM auction_sales WHERE team_id = ${team} AND reversed_at IS NULL)`;
+/** The open lot's live bids (the lot is the bidding round of the player on screen). */
+const LOT = S("current_lot_id");
+const LIVE_BIDS = `(SELECT COUNT(*) FROM auction_bids WHERE lot_id = ${LOT} AND retracted_at IS NULL)`;
+const TOP_AMOUNT = `(SELECT MAX(amount) FROM auction_bids WHERE lot_id = ${LOT} AND retracted_at IS NULL)`;
+const TOP_TEAM = `(SELECT team_id FROM auction_bids WHERE lot_id = ${LOT} AND retracted_at IS NULL ORDER BY amount DESC LIMIT 1)`;
+const TOP_BID = `(SELECT id FROM auction_bids WHERE lot_id = ${LOT} AND retracted_at IS NULL ORDER BY amount DESC LIMIT 1)`;
+/** SQL twin of rules.onLadder, using the rules stored in the database. */
+const ON_LADDER = (x: string) =>
+  `(${x} >= ${S("minimum_bid")} AND ((${x} <= ${S("bid_increment_threshold")} AND (${x} - ${S("minimum_bid")}) % ${S("bid_increment_small")} = 0)
+    OR (${x} > ${S("bid_increment_threshold")} AND (${x} - ${S("bid_increment_threshold")}) % ${S("bid_increment_large")} = 0)))`;
+/** SQL twin of rules.nextBid for the open lot: the player's base price first, then one ladder step. */
+const NEXT_BID = (player: string) =>
+  `(CASE WHEN ${TOP_AMOUNT} IS NULL THEN (SELECT base_price FROM auction_players WHERE player_id = ${player})
+         WHEN ${TOP_AMOUNT} < ${S("bid_increment_threshold")} THEN ${TOP_AMOUNT} + ${S("bid_increment_small")}
+         ELSE ${TOP_AMOUNT} + ${S("bid_increment_large")} END)`;
+/** The team has an open slot and can pay `price` while keeping the base price for each other open slot. */
+const AFFORDABLE = (team: string, price: string) =>
+  `${LIVE_COUNT(team)} < ${S("players_per_team")}
+   AND ${price} <= (SELECT initial_budget FROM auction_teams WHERE id = ${team}) - ${LIVE_SPENT(team)}
+                   - (${S("players_per_team")} - 1 - ${LIVE_COUNT(team)}) * ${S("minimum_bid")}`;
 
 export class AuctionRoom {
   private snapshot: AuctionSnapshot | null = null;
@@ -209,8 +250,9 @@ export class AuctionRoom {
 
   // ---- Snapshot -----------------------------------------------------------
 
+  /** Victory Cup photos come from the Victory Cup sheet's photo route (same Google Drive integration). */
   private photo(key: string | null): string | null {
-    return key && this.env.PLAYER_PHOTOS === "on" ? `/api/photos/${key}` : null;
+    return key && this.env.PLAYER_PHOTOS === "on" ? `/api/victory-cup/photos/${key}` : null;
   }
 
   private async getSnapshot(): Promise<AuctionSnapshot> {
@@ -219,7 +261,7 @@ export class AuctionRoom {
   }
 
   private async buildSnapshot(): Promise<AuctionSnapshot> {
-    const [settingsR, teamsR, iconsR, playersR, ledgerR, recentR, eventR, resetR] = await this.db.batch([
+    const [settingsR, teamsR, iconsR, playersR, ledgerR, recentR, eventR, resetR, bidsR, activityR] = await this.db.batch([
       this.db.prepare("SELECT * FROM auction_settings WHERE id = 1"),
       this.db.prepare("SELECT id, team_name, initial_budget, sort_order FROM auction_teams ORDER BY sort_order"),
       this.db.prepare("SELECT team_id, icon_name FROM auction_icons"),
@@ -230,16 +272,27 @@ export class AuctionRoom {
         .prepare(`SELECT event_id, event_type, player_id, team_id, amount, timestamp FROM auction_events WHERE event_type IN (${PRESENTER_EVENTS.map(() => "?").join(",")}) ORDER BY event_id DESC LIMIT 1`)
         .bind(...PRESENTER_EVENTS),
       this.db.prepare("SELECT COUNT(*) AS n FROM auction_admin_audit WHERE action = 'AUCTION_RESET' AND phase = 'COMPLETED'"),
+      this.db.prepare(`SELECT id, team_id, amount, created_at FROM auction_bids WHERE lot_id = ${LOT} AND retracted_at IS NULL ORDER BY amount DESC LIMIT 25`),
+      this.db
+        .prepare(`SELECT event_id, event_type, player_id, team_id, amount, timestamp FROM auction_events WHERE event_type IN (${ACTIVITY_EVENTS.map(() => "?").join(",")}) ORDER BY event_id DESC LIMIT 8`)
+        .bind(...ACTIVITY_EVENTS),
     ]);
 
     const s = settingsR?.results[0];
     if (!s) throw new Error("auction_settings row missing; apply migrations");
-    const rules: AuctionRules = {
-      teamBudget: num(s.team_budget),
-      playersPerTeam: num(s.players_per_team),
-      minimumBid: num(s.minimum_bid),
-      maximumBid: num(s.maximum_bid),
-    };
+    // Rules are written with the pool; until a pool is loaded, screens show the tournament's configured rules.
+    const dbTeams = teamsR?.results ?? [];
+    const rules: AuctionRules = dbTeams.length
+      ? {
+          teamBudget: num(s.team_budget),
+          playersPerTeam: num(s.players_per_team),
+          minimumBid: num(s.minimum_bid),
+          maximumBid: num(s.maximum_bid),
+          bidIncrementSmall: num(s.bid_increment_small),
+          bidIncrementLarge: num(s.bid_increment_large),
+          bidIncrementThreshold: num(s.bid_increment_threshold),
+        }
+      : { ...victoryCupRules };
 
     const players = (playersR?.results ?? []).map((p) => ({
       id: String(p.player_id),
@@ -247,6 +300,8 @@ export class AuctionRoom {
       name: String(p.name),
       role: (str(p.role) as PlayerRole | null) ?? null,
       photo: this.photo(str(p.photo_key)),
+      framing: this.photo(str(p.photo_key)) ? VICTORY_PHOTO_FRAMING[String(p.photo_key)] : undefined,
+      basePrice: num(p.base_price),
       status: String(p.status) as AuctionPlayerStatus,
       teamId: str(p.winning_team_id),
       price: p.sold_price == null ? null : num(p.sold_price),
@@ -259,7 +314,6 @@ export class AuctionRoom {
     const icons = new Map((iconsR?.results ?? []).map((r) => [String(r.team_id), { name: String(r.icon_name) }]));
 
     // Before the pool is loaded the team table is empty: show the official teams with untouched budgets.
-    const dbTeams = teamsR?.results ?? [];
     const teamRows = dbTeams.length
       ? dbTeams.map((t) => ({ id: String(t.id), name: String(t.team_name), initialBudget: num(t.initial_budget) }))
       : configTeams.map((t) => ({ id: t.slug, name: t.name, initialBudget: rules.teamBudget }));
@@ -272,8 +326,11 @@ export class AuctionRoom {
       return {
         id: t.id,
         name: t.name,
+        short: cfg?.short ?? t.name,
+        monogram: cfg?.monogram ?? t.name.slice(0, 3),
         logo: cfg?.logo ?? "",
         owner: cfg?.owner ?? "",
+        coOwner: cfg?.coOwner ?? null,
         initialBudget: t.initialBudget,
         spent: pos.spent,
         remaining: pos.remaining,
@@ -285,28 +342,54 @@ export class AuctionRoom {
         players: players
           .filter((p) => p.status === "SOLD" && p.teamId === t.id)
           .sort((a, b) => (a.soldAt ?? "").localeCompare(b.soldAt ?? ""))
-          .map((p) => ({ playerId: p.id, name: p.name, role: p.role, price: p.price ?? 0, photo: p.photo })),
+          .map((p) => ({ playerId: p.id, name: p.name, role: p.role, price: p.price ?? 0, photo: p.photo, framing: p.framing })),
       };
     });
 
+    const eventView = (e: Record<string, unknown>): AuctionEventView => ({
+      id: num(e.event_id),
+      type: String(e.event_type) as AuctionEventView["type"],
+      playerId: str(e.player_id),
+      teamId: str(e.team_id),
+      amount: e.amount == null ? null : num(e.amount),
+      at: String(e.timestamp),
+    });
     const e = eventR?.results[0];
-    const lastEvent: AuctionEventView | null = e
-      ? { id: num(e.event_id), type: String(e.event_type) as AuctionEventView["type"], playerId: str(e.player_id), teamId: str(e.team_id), amount: e.amount == null ? null : num(e.amount), at: String(e.timestamp) }
-      : null;
+    const lastEvent = e ? eventView(e) : null;
 
     const sold = players.filter((p) => p.status === "SOLD").length;
     const unsold = players.filter((p) => p.status === "UNSOLD").length;
     const spent = teams.reduce((a, t) => a + t.spent, 0);
     const budget = teams.reduce((a, t) => a + t.initialBudget, 0);
+    const iconCount = teams.filter((t) => t.icon).length;
+
+    // Bidding on the player on screen. Bids only ever rise, so highest amount first is newest first.
+    const currentPlayerId = str(s.current_player_id);
+    const current = currentPlayerId ? players.find((p) => p.id === currentPlayerId) : undefined;
+    const lotId = str(s.current_lot_id);
+    const bids: AuctionBidView[] = (bidsR?.results ?? []).map((b) => ({ bidId: String(b.id), teamId: String(b.team_id), amount: num(b.amount), at: String(b.created_at) }));
+    const open = num(s.lot_open) === 1 && !!lotId && !!current && current.status !== "SOLD";
+    const highest = bids[0] ?? null;
 
     return {
       version: num(s.version),
       status: String(s.status) as AuctionStatus,
+      tournament: String(s.tournament),
       rules,
       teams,
-      players: players.map(({ id, name, role, photo, status, teamId, price, unsoldCount, order }) => ({ id, name, role, photo, status, teamId, price, unsoldCount, order })),
-      currentPlayerId: str(s.current_player_id),
+      players: players.map(({ id, name, role, photo, framing, basePrice, status, teamId, price, unsoldCount, order }) => ({ id, name, role, photo, framing, basePrice, status, teamId, price, unsoldCount, order })),
+      currentPlayerId,
+      bidding: {
+        lotId,
+        lotNumber: num(s.lot_number),
+        playerId: current?.id ?? null,
+        open,
+        highest,
+        nextAmount: open && current ? nextBid(rules, highest?.amount ?? null, current.basePrice) : null,
+        bids,
+      },
       recent: (recentR?.results ?? []).map((r) => ({ saleId: String(r.id), playerId: String(r.player_id), teamId: String(r.team_id), price: num(r.sold_price), at: String(r.confirmed_at) })),
+      activity: (activityR?.results ?? []).map(eventView),
       lastEvent,
       counts: {
         pool: players.length,
@@ -317,6 +400,9 @@ export class AuctionRoom {
         combinedRemaining: budget - spent,
         filledSlots: sold,
         totalSlots: teams.length * rules.playersPerTeam,
+        icons: iconCount,
+        squadMembers: sold + iconCount,
+        squadCapacity: teams.length * (rules.playersPerTeam + 1),
       },
       updatedAt: String(s.updated_at),
       resetEpoch: num(resetR?.results[0]?.n),
@@ -324,10 +410,11 @@ export class AuctionRoom {
   }
 
   private async adminDetail(): Promise<AuctionAdminDetail> {
-    const [eventsR, salesR, correctionsR] = await this.db.batch([
+    const [eventsR, salesR, correctionsR, bidsR] = await this.db.batch([
       this.db.prepare("SELECT * FROM auction_events ORDER BY event_id DESC LIMIT 120"),
       this.db.prepare("SELECT * FROM auction_sales ORDER BY confirmed_at DESC, rowid DESC"),
       this.db.prepare("SELECT * FROM auction_corrections ORDER BY created_at DESC, rowid DESC"),
+      this.db.prepare("SELECT * FROM auction_bids ORDER BY created_at DESC, rowid DESC LIMIT 400"),
     ]);
     return {
       events: (eventsR?.results ?? []).map((e) => ({
@@ -347,6 +434,7 @@ export class AuctionRoom {
         price: num(r.sold_price),
         at: String(r.confirmed_at),
         adminId: String(r.admin_id),
+        lotNumber: r.lot_number == null ? null : num(r.lot_number),
         reversedAt: str(r.reversed_at),
         reversedBy: str(r.reversed_by),
         reversalReason: str(r.reversal_reason),
@@ -364,6 +452,17 @@ export class AuctionRoom {
         reason: String(c.reason),
         adminId: String(c.admin_id),
         at: String(c.created_at),
+      })),
+      bids: (bidsR?.results ?? []).map((b) => ({
+        bidId: String(b.id),
+        lotId: String(b.lot_id),
+        playerId: String(b.player_id),
+        teamId: String(b.team_id),
+        amount: num(b.amount),
+        at: String(b.created_at),
+        adminId: String(b.admin_id),
+        retractedAt: str(b.retracted_at),
+        retractedBy: str(b.retracted_by),
       })),
     };
   }
@@ -429,6 +528,8 @@ export class AuctionRoom {
   }
 
   private async execute(adminId: string, command: AuctionCommand): Promise<CommandResult> {
+    // Re-checked here (the API route checks too): an auctioneer cannot change the lifecycle, the pool or past sales.
+    if (SUPER_ONLY.has(command.type) && !this.isSuperAdmin(adminId)) return { ok: false, code: "FORBIDDEN", message: "Only a super admin can do this." };
     if (this.limited(adminId)) return { ok: false, code: "RATE_LIMITED", message: "Too many actions in a short time. Wait a few seconds." };
     try {
       const before = await this.getSnapshot();
@@ -455,7 +556,7 @@ export class AuctionRoom {
   //   2. audit STARTED
   //   3. verified backup of every auction table into this object's private SQLite storage
   //      (read back and checked by SHA-256 and row counts); any failure aborts before anything is deleted
-  //   4. ONE D1 batch (a single transaction): guard row, delete corrections -> sales -> events
+  //   4. ONE D1 batch (a single transaction): guard row, delete corrections -> bids -> sales -> events
   //      (foreign-key order), players back to AVAILABLE, settings back to NOT_STARTED,
   //      guard row removed, audit COMPLETED. Either all of it commits or none of it does.
   //   5. rebuild the snapshot from D1 and broadcast AUCTION_RESET to every screen
@@ -530,10 +631,13 @@ export class AuctionRoom {
     const statements = [
       db.prepare("INSERT INTO auction_reset_guard (id, request_id) VALUES (1, ?1)").bind(req.requestId),
       db.prepare("DELETE FROM auction_corrections"),
+      db.prepare("DELETE FROM auction_bids"),
       db.prepare("DELETE FROM auction_sales"),
       db.prepare("DELETE FROM auction_events"),
       db.prepare("UPDATE auction_players SET status = 'AVAILABLE', winning_team_id = NULL, sold_price = NULL, sold_at = NULL, unsold_count = 0"),
-      db.prepare("UPDATE auction_settings SET status = 'NOT_STARTED', current_player_id = NULL, version = version + 1, updated_at = ?1 WHERE id = 1").bind(completedAt),
+      db
+        .prepare("UPDATE auction_settings SET status = 'NOT_STARTED', current_player_id = NULL, current_lot_id = NULL, lot_open = 0, lot_number = 0, version = version + 1, updated_at = ?1 WHERE id = 1")
+        .bind(completedAt),
       // Local test only: a statement that fails after the deletes, to prove the whole batch rolls back.
       ...(fault === "database" ? [db.prepare("INSERT INTO auction_reset_guard (id, request_id) VALUES (1, ?1)").bind(req.requestId)] : []),
       db.prepare("DELETE FROM auction_reset_guard"),
@@ -568,7 +672,7 @@ export class AuctionRoom {
   }
 
   private async createVerifiedBackup(f: { requestId: string; adminId: string; environment: ResetEnvironment; database: string; at: string; fault?: string }): Promise<ResetBackupInfo> {
-    const tables = ["auction_settings", "auction_teams", "auction_icons", "auction_players", "auction_sales", "auction_events", "auction_corrections"] as const;
+    const tables = ["auction_settings", "auction_teams", "auction_icons", "auction_players", "auction_sales", "auction_bids", "auction_events", "auction_corrections"] as const;
     // One batch = one consistent read; nothing else can write meanwhile (we hold the command queue).
     const results = await this.db.batch([
       ...tables.map((t) => this.db.prepare(`SELECT * FROM ${t} ORDER BY rowid`)),
@@ -581,7 +685,7 @@ export class AuctionRoom {
       rows[t] = data[t].length;
     });
     const json = JSON.stringify({
-      format: "fpl-auction-backup/1",
+      format: "auction-backup/2",
       createdAt: f.at,
       requestId: f.requestId,
       adminId: f.adminId,
@@ -650,10 +754,8 @@ export class AuctionRoom {
       .bind(type, fields.playerId ?? null, fields.teamId ?? null, fields.amount ?? null, adminId, at, fields.metadata ? JSON.stringify(fields.metadata) : null);
   }
 
-  private bump(at: string, currentPlayer?: { set: string | null }) {
-    return currentPlayer
-      ? this.db.prepare("UPDATE auction_settings SET version = version + 1, updated_at = ?1, current_player_id = ?2 WHERE id = 1").bind(at, currentPlayer.set)
-      : this.db.prepare("UPDATE auction_settings SET version = version + 1, updated_at = ?1 WHERE id = 1").bind(at);
+  private bump(at: string) {
+    return this.db.prepare("UPDATE auction_settings SET version = version + 1, updated_at = ?1 WHERE id = 1").bind(at);
   }
 
   private completionInput(snap: AuctionSnapshot): CompletionInput {
@@ -667,84 +769,232 @@ export class AuctionRoom {
     };
   }
 
-  private async apply(adminId: string, cmd: AuctionCommand, snap: AuctionSnapshot): Promise<{ saleId?: string; duplicate?: boolean }> {
+  private static requestKey(value: unknown): string {
+    const key = typeof value === "string" ? value.trim() : "";
+    if (!KEY.test(key)) throw new CommandError("BAD_REQUEST", "Missing request key. Reload the page and try again.");
+    return key;
+  }
+
+  private async apply(adminId: string, cmd: AuctionCommand, snap: AuctionSnapshot): Promise<{ saleId?: string; bidId?: string; duplicate?: boolean }> {
     const db = this.db;
     const at = now();
+    const leading = snap.bidding.highest ? { teamId: snap.bidding.highest.teamId, amount: snap.bidding.highest.amount } : null;
+    const ledgerOf = (teamId: string) => {
+      const t = snap.teams.find((x) => x.id === teamId);
+      return t ? { initialBudget: t.initialBudget, spent: t.spent, purchased: t.purchased } : null;
+    };
 
     switch (cmd.type) {
       case "loadPool": {
         if (snap.status !== "NOT_STARTED") throw new CommandError("POOL_LOCKED", "The pool is locked once the auction has started.");
-        const { teams, icons, players } = cmd.pool;
-        if (new Set(players.map((p) => p.id)).size !== players.length) throw new CommandError("DUPLICATE_PLAYER", "The pool contains a duplicate player.");
-        if (icons.length !== teams.length || new Set(icons.map((i) => i.teamId)).size !== icons.length || icons.some((i) => !teams.some((t) => t.id === i.teamId) || !i.name.trim())) {
-          throw new CommandError("ICONS_INVALID", "Every team needs exactly one icon player.");
+        const { tournament, rules, teams, icons, players } = cmd.pool;
+        if (!validRules(rules)) throw new CommandError("RULES_INVALID", "The auction rules in the tournament configuration are not valid.");
+        const needed = teams.length * rules.playersPerTeam;
+        if (teams.length !== configTeams.length) throw new CommandError("TEAMS_INVALID", `The tournament needs exactly ${configTeams.length} teams.`);
+        if (players.length !== needed) {
+          throw new CommandError("POOL_SIZE_MISMATCH", `The player sheet has ${players.length} players; the auction needs exactly ${needed} (${teams.length} teams × ${rules.playersPerTeam}).`);
         }
-        const statements = [
-          guard(db, `${S("status")} = 'NOT_STARTED' AND NOT EXISTS (SELECT 1 FROM auction_sales)`),
+        if (new Set(players.map((p) => p.id)).size !== players.length) throw new CommandError("DUPLICATE_PLAYER", "The pool contains a duplicate player.");
+        if (
+          icons.length !== teams.length ||
+          new Set(icons.map((i) => i.teamId)).size !== icons.length ||
+          new Set(icons.map((i) => i.name.trim().toLowerCase())).size !== icons.length ||
+          icons.some((i) => !teams.some((t) => t.id === i.teamId) || !i.name.trim())
+        ) {
+          throw new CommandError("ICONS_INVALID", "Every team needs exactly one icon player, and each icon belongs to one team only.");
+        }
+        // Multi-row inserts stay under D1's 100 bound parameters per statement (6 per player).
+        const rows = 16;
+        const playerInserts = [];
+        for (let i = 0; i < players.length; i += rows) {
+          const chunk = players.slice(i, i + rows);
+          playerInserts.push(
+            db
+              .prepare(`INSERT INTO auction_players (player_id, photo_key, name, role, sheet_order, base_price) VALUES ${chunk.map(() => "(?, ?, ?, ?, ?, ?)").join(", ")}`)
+              .bind(...chunk.flatMap((p) => [p.id, p.key, p.name, p.role, p.order, rules.minimumBid])),
+          );
+        }
+        await db.batch([
+          guard(db, `${S("status")} = 'NOT_STARTED' AND NOT EXISTS (SELECT 1 FROM auction_sales) AND NOT EXISTS (SELECT 1 FROM auction_bids)`),
           db.prepare("DELETE FROM auction_icons"),
           db.prepare("DELETE FROM auction_players"),
           db.prepare("DELETE FROM auction_teams"),
+          db
+            .prepare(
+              `UPDATE auction_settings SET tournament = ?1, team_budget = ?2, players_per_team = ?3, minimum_bid = ?4, maximum_bid = ?5,
+                 bid_increment_small = ?6, bid_increment_large = ?7, bid_increment_threshold = ?8,
+                 current_player_id = NULL, current_lot_id = NULL, lot_open = 0, lot_number = 0, version = version + 1, updated_at = ?9
+               WHERE id = 1`,
+            )
+            .bind(tournament, rules.teamBudget, rules.playersPerTeam, rules.minimumBid, rules.maximumBid, rules.bidIncrementSmall, rules.bidIncrementLarge, rules.bidIncrementThreshold, at),
           ...teams.map((t) =>
-            db.prepare("INSERT INTO auction_teams (id, team_name, initial_budget, sort_order, created_at) VALUES (?1, ?2, ?3, ?4, ?5)").bind(t.id, t.name, snap.rules.teamBudget, t.order, at),
+            db.prepare("INSERT INTO auction_teams (id, team_name, initial_budget, sort_order, created_at) VALUES (?1, ?2, ?3, ?4, ?5)").bind(t.id, t.name, rules.teamBudget, t.order, at),
           ),
           ...icons.map((i) => db.prepare("INSERT INTO auction_icons (team_id, icon_name, created_at) VALUES (?1, ?2, ?3)").bind(i.teamId, i.name, at)),
-          ...players.map((p) =>
-            db.prepare("INSERT INTO auction_players (player_id, photo_key, name, role, sheet_order) VALUES (?1, ?2, ?3, ?4, ?5)").bind(p.id, p.key, p.name, p.role, p.order),
-          ),
-          this.event("POOL_LOADED", adminId, at, { metadata: { players: players.length, teams: teams.length, icons: icons.length } }),
-          this.bump(at, { set: null }),
-        ];
-        await db.batch(statements);
+          ...playerInserts,
+          this.event("POOL_LOADED", adminId, at, { metadata: { tournament, players: players.length, teams: teams.length, icons: icons.length } }),
+        ]);
         return {};
       }
 
       case "start":
       case "pause":
-      case "resume":
-      case "complete": {
+      case "resume": {
         const target = transitionTarget(cmd.type, snap.status);
         const input = this.completionInput(snap);
         if (!target) throw new CommandError("INVALID_TRANSITION", describeTransition("INVALID_TRANSITION", input));
-        const blocked = cmd.type === "start" ? checkStart(input) : cmd.type === "complete" ? checkCompletion(input) : null;
+        // Only a loaded Victory Cup pool can start: after a hard reset the previous tournament's teams and players are still in place.
+        const blocked = cmd.type === "start" ? (snap.tournament !== TOURNAMENT_ID ? "POOL_NOT_LOADED" : checkStart(input)) : null;
         if (blocked) throw new CommandError(blocked, describeTransition(blocked, input));
 
         const teamCount = `(SELECT COUNT(*) FROM auction_teams)`;
-        const ppt = S("players_per_team");
         const conditions: Record<typeof cmd.type, string> = {
-          start: `${S("status")} = 'NOT_STARTED' AND (SELECT COUNT(*) FROM auction_players) = ${teamCount} * ${ppt} AND (SELECT COUNT(*) FROM auction_icons) = ${teamCount} AND ${teamCount} = ${configTeams.length}`,
+          start: `${S("status")} = 'NOT_STARTED' AND ${S("tournament")} = '${TOURNAMENT_ID}' AND (SELECT COUNT(*) FROM auction_players) = ${teamCount} * ${S("players_per_team")} AND (SELECT COUNT(*) FROM auction_icons) = ${teamCount} AND ${teamCount} = ${configTeams.length}`,
           pause: `${S("status")} = 'ACTIVE'`,
           resume: `${S("status")} = 'PAUSED'`,
-          complete: `${S("status")} IN ('ACTIVE','PAUSED')
-            AND NOT EXISTS (SELECT 1 FROM auction_players WHERE status <> 'SOLD')
-            AND NOT EXISTS (SELECT 1 FROM auction_teams t WHERE ${LIVE_COUNT("t.id")} <> ${ppt} OR ${LIVE_SPENT("t.id")} > t.initial_budget)
-            AND (SELECT COUNT(*) FROM auction_icons) = ${teamCount}`,
         };
-        const eventType = { start: "AUCTION_STARTED", pause: "AUCTION_PAUSED", resume: "AUCTION_RESUMED", complete: "AUCTION_COMPLETED" }[cmd.type];
+        const eventType = { start: "AUCTION_STARTED", pause: "AUCTION_PAUSED", resume: "AUCTION_RESUMED" }[cmd.type];
         await db.batch([
           guard(db, conditions[cmd.type]),
           db.prepare("UPDATE auction_settings SET status = ?1 WHERE id = 1").bind(target),
           this.event(eventType, adminId, at),
-          cmd.type === "complete" ? this.bump(at, { set: null }) : this.bump(at),
+          this.bump(at),
+        ]);
+        return {};
+      }
+
+      case "complete": {
+        const input = this.completionInput(snap);
+        if (!transitionTarget("complete", snap.status)) throw new CommandError("INVALID_TRANSITION", describeTransition("INVALID_TRANSITION", input));
+        const close = db.prepare("UPDATE auction_settings SET status = 'COMPLETED', current_player_id = NULL, lot_open = 0, version = version + 1, updated_at = ?1 WHERE id = 1").bind(at);
+
+        if (cmd.force) {
+          // Super-admin closes the auction before every quota is filled: a reason is required and recorded.
+          if (!validReason(cmd.reason)) throw new CommandError("REASON_REQUIRED", "Give a reason for closing the auction early (5–300 characters).");
+          if (snap.bidding.open && snap.bidding.bids.length) throw new CommandError("BIDS_OPEN", describeRejection("BIDS_OPEN", snap.rules));
+          const incomplete = snap.teams.filter((t) => t.purchased !== snap.rules.playersPerTeam).map((t) => ({ teamId: t.id, purchased: t.purchased }));
+          await db.batch([
+            guard(db, `${S("status")} IN ('ACTIVE','PAUSED') AND NOT (${S("lot_open")} = 1 AND ${LIVE_BIDS} > 0)`),
+            this.event("AUCTION_COMPLETED", adminId, at, {
+              metadata: { forced: true, reason: cmd.reason.trim(), sold: snap.counts.sold, unsold: snap.counts.unsold, available: snap.counts.available, incomplete },
+            }),
+            close,
+          ]);
+          return {};
+        }
+
+        const blocked = checkCompletion(input);
+        if (blocked) throw new CommandError(blocked, describeTransition(blocked, input));
+        const ppt = S("players_per_team");
+        await db.batch([
+          guard(
+            db,
+            `${S("status")} IN ('ACTIVE','PAUSED')
+             AND NOT EXISTS (SELECT 1 FROM auction_players WHERE status <> 'SOLD')
+             AND NOT EXISTS (SELECT 1 FROM auction_teams t WHERE ${LIVE_COUNT("t.id")} <> ${ppt} OR ${LIVE_SPENT("t.id")} > t.initial_budget)
+             AND (SELECT COUNT(*) FROM auction_icons) = (SELECT COUNT(*) FROM auction_teams)`,
+          ),
+          this.event("AUCTION_COMPLETED", adminId, at),
+          close,
         ]);
         return {};
       }
 
       case "select": {
-        const player = snap.players.find((p) => p.id === cmd.playerId);
-        if (snap.status !== "ACTIVE") throw new CommandError("AUCTION_NOT_ACTIVE", describeRejection("AUCTION_NOT_ACTIVE", snap.rules));
-        if (!player) throw new CommandError("PLAYER_NOT_FOUND", describeRejection("PLAYER_NOT_FOUND", snap.rules));
-        if (player.status === "SOLD") throw new CommandError("PLAYER_ALREADY_SOLD", describeRejection("PLAYER_ALREADY_SOLD", snap.rules));
+        const player = snap.players.find((p) => p.id === cmd.playerId) ?? null;
+        const rejection = checkSelect({ status: snap.status, player, openBids: snap.bidding.open && snap.bidding.bids.length > 0 });
+        if (rejection) throw new CommandError(rejection, describeRejection(rejection, snap.rules));
+        const lotId = crypto.randomUUID();
         await db.batch([
-          guard(db, `${S("status")} = 'ACTIVE' AND EXISTS (SELECT 1 FROM auction_players WHERE player_id = ?1 AND status IN ('AVAILABLE','UNSOLD'))`, cmd.playerId),
-          this.event("PLAYER_SELECTED", adminId, at, { playerId: cmd.playerId }),
-          this.bump(at, { set: cmd.playerId }),
+          guard(
+            db,
+            `${S("status")} = 'ACTIVE'
+             AND EXISTS (SELECT 1 FROM auction_players WHERE player_id = ?1 AND status IN ('AVAILABLE','UNSOLD'))
+             AND NOT (${S("lot_open")} = 1 AND ${LIVE_BIDS} > 0)`,
+            cmd.playerId,
+          ),
+          this.event("PLAYER_SELECTED", adminId, at, { playerId: cmd.playerId, metadata: { lot: snap.bidding.lotNumber + 1 } }),
+          db
+            .prepare(
+              `UPDATE auction_settings SET current_player_id = ?1, current_lot_id = ?2, lot_open = 1, lot_number = lot_number + 1,
+                 version = version + 1, updated_at = ?3 WHERE id = 1`,
+            )
+            .bind(cmd.playerId, lotId, at),
         ]);
         return {};
       }
 
+      case "bid": {
+        const key = AuctionRoom.requestKey(cmd.idempotencyKey);
+        // Same request again (double-click, network retry): report the original outcome.
+        const prior = await db.prepare("SELECT id, player_id, team_id, amount FROM auction_bids WHERE idempotency_key = ?1").bind(key).first();
+        if (prior) {
+          if (prior.player_id !== cmd.playerId || prior.team_id !== cmd.teamId || num(prior.amount) !== cmd.amount) {
+            throw new CommandError("IDEMPOTENCY_CONFLICT", "This bid confirmation was already used for a different bid.");
+          }
+          return { bidId: String(prior.id), duplicate: true };
+        }
+        const player = snap.players.find((p) => p.id === cmd.playerId) ?? null;
+        const ledger = ledgerOf(cmd.teamId);
+        const rejection = checkBid({
+          rules: snap.rules,
+          status: snap.status,
+          currentPlayerId: snap.currentPlayerId,
+          lotOpen: snap.bidding.open,
+          player: player ? { id: player.id, status: player.status, basePrice: player.basePrice } : null,
+          highest: leading,
+          teamId: cmd.teamId,
+          team: ledger,
+          amount: cmd.amount,
+        });
+        if (rejection) throw new CommandError(rejection, describeRejection(rejection, snap.rules, ledger ? teamPosition(snap.rules, ledger) : undefined));
+
+        const bidId = crypto.randomUUID();
+        await db.batch([
+          guard(
+            db,
+            `${S("status")} = 'ACTIVE'
+             AND ${S("lot_open")} = 1
+             AND ${S("current_player_id")} = ?1
+             AND ${LOT} = ?4
+             AND EXISTS (SELECT 1 FROM auction_players WHERE player_id = ?1 AND status IN ('AVAILABLE','UNSOLD'))
+             AND EXISTS (SELECT 1 FROM auction_teams WHERE id = ?2)
+             AND COALESCE(${TOP_TEAM}, '') <> ?2
+             AND ?3 = CAST(?3 AS INTEGER)
+             AND ?3 = ${NEXT_BID("?1")}
+             AND ?3 <= ${S("maximum_bid")}
+             AND ${AFFORDABLE("?2", "?3")}`,
+            cmd.playerId,
+            cmd.teamId,
+            cmd.amount,
+            snap.bidding.lotId,
+          ),
+          db
+            .prepare("INSERT INTO auction_bids (id, lot_id, player_id, team_id, amount, admin_id, created_at, idempotency_key) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)")
+            .bind(bidId, snap.bidding.lotId, cmd.playerId, cmd.teamId, cmd.amount, adminId, at, key),
+          this.bump(at),
+        ]);
+        return { bidId };
+      }
+
+      case "undoBid": {
+        const bid = await db.prepare("SELECT id, retracted_at FROM auction_bids WHERE id = ?1").bind(cmd.bidId).first();
+        if (!bid) throw new CommandError("BID_NOT_FOUND", "That bid does not exist.");
+        if (bid.retracted_at) return { bidId: cmd.bidId, duplicate: true };
+        if (snap.status !== "ACTIVE" && snap.status !== "PAUSED") throw new CommandError("AUCTION_NOT_ACTIVE", describeRejection("AUCTION_NOT_ACTIVE", snap.rules));
+        if (!snap.bidding.open || snap.bidding.highest?.bidId !== cmd.bidId) {
+          throw new CommandError("BID_NOT_LATEST", "Only the latest bid on the player on screen can be undone.");
+        }
+        await db.batch([
+          guard(db, `${S("status")} IN ('ACTIVE','PAUSED') AND ${S("lot_open")} = 1 AND ${TOP_BID} = ?1`, cmd.bidId),
+          db.prepare("UPDATE auction_bids SET retracted_at = ?2, retracted_by = ?3 WHERE id = ?1 AND retracted_at IS NULL").bind(cmd.bidId, at, adminId),
+          this.bump(at),
+        ]);
+        return { bidId: cmd.bidId };
+      }
+
       case "sell": {
-        const key = typeof cmd.idempotencyKey === "string" ? cmd.idempotencyKey.trim() : "";
-        if (!/^[A-Za-z0-9-]{16,64}$/.test(key)) throw new CommandError("BAD_REQUEST", "Missing request key. Reload the page and try again.");
+        const key = AuctionRoom.requestKey(cmd.idempotencyKey);
         // Same request again (double-click, network retry): report the original outcome.
         const prior = await db.prepare("SELECT id, player_id, team_id, sold_price FROM auction_sales WHERE idempotency_key = ?1").bind(key).first();
         if (prior) {
@@ -755,13 +1005,15 @@ export class AuctionRoom {
         }
 
         const player = snap.players.find((p) => p.id === cmd.playerId) ?? null;
-        const team = snap.teams.find((t) => t.id === cmd.teamId) ?? null;
-        const ledger = team ? { initialBudget: team.initialBudget, spent: team.spent, purchased: team.purchased } : null;
+        const ledger = ledgerOf(cmd.teamId);
         const rejection = checkSale({
           rules: snap.rules,
           status: snap.status,
           currentPlayerId: snap.currentPlayerId,
+          lotOpen: snap.bidding.open,
           player: player ? { id: player.id, status: player.status } : null,
+          highest: leading,
+          teamId: cmd.teamId,
           team: ledger,
           price: cmd.price,
         });
@@ -772,48 +1024,55 @@ export class AuctionRoom {
           guard(
             db,
             `${S("status")} = 'ACTIVE'
+             AND ${S("lot_open")} = 1
              AND ${S("current_player_id")} = ?1
              AND EXISTS (SELECT 1 FROM auction_players WHERE player_id = ?1 AND status IN ('AVAILABLE','UNSOLD'))
              AND EXISTS (SELECT 1 FROM auction_teams WHERE id = ?2)
+             AND ${TOP_TEAM} = ?2
+             AND ${TOP_AMOUNT} = ?3
              AND ?3 = CAST(?3 AS INTEGER)
-             AND ?3 >= ${S("minimum_bid")} AND ?3 <= ${S("maximum_bid")}
-             AND ${LIVE_COUNT("?2")} < ${S("players_per_team")}
-             AND ?3 <= (SELECT initial_budget FROM auction_teams WHERE id = ?2) - ${LIVE_SPENT("?2")}
-                       - (${S("players_per_team")} - 1 - ${LIVE_COUNT("?2")}) * ${S("minimum_bid")}`,
+             AND ?3 <= ${S("maximum_bid")}
+             AND ${ON_LADDER("?3")}
+             AND ${AFFORDABLE("?2", "?3")}`,
             cmd.playerId,
             cmd.teamId,
             cmd.price,
           ),
           db
-            .prepare("INSERT INTO auction_sales (id, player_id, team_id, sold_price, confirmed_at, admin_id, idempotency_key) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)")
+            .prepare(
+              `INSERT INTO auction_sales (id, player_id, team_id, sold_price, confirmed_at, admin_id, idempotency_key, lot_id, lot_number)
+               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ${LOT}, ${S("lot_number")})`,
+            )
             .bind(saleId, cmd.playerId, cmd.teamId, cmd.price, at, adminId, key),
           db
             .prepare("UPDATE auction_players SET status = 'SOLD', winning_team_id = ?2, sold_price = ?3, sold_at = ?4 WHERE player_id = ?1")
             .bind(cmd.playerId, cmd.teamId, cmd.price, at),
-          this.event("PLAYER_SOLD", adminId, at, { playerId: cmd.playerId, teamId: cmd.teamId, amount: cmd.price, metadata: { saleId } }),
-          this.bump(at),
+          this.event("PLAYER_SOLD", adminId, at, { playerId: cmd.playerId, teamId: cmd.teamId, amount: cmd.price, metadata: { saleId, lot: snap.bidding.lotNumber, bids: snap.bidding.bids.length } }),
+          db.prepare("UPDATE auction_settings SET lot_open = 0, version = version + 1, updated_at = ?1 WHERE id = 1").bind(at),
         ]);
         return { saleId };
       }
 
       case "unsold": {
-        const player = snap.players.find((p) => p.id === cmd.playerId);
-        if (snap.status !== "ACTIVE") throw new CommandError("AUCTION_NOT_ACTIVE", describeRejection("AUCTION_NOT_ACTIVE", snap.rules));
-        if (!player) throw new CommandError("PLAYER_NOT_FOUND", describeRejection("PLAYER_NOT_FOUND", snap.rules));
-        if (player.status === "SOLD") throw new CommandError("PLAYER_ALREADY_SOLD", describeRejection("PLAYER_ALREADY_SOLD", snap.rules));
-        if (snap.currentPlayerId !== player.id) throw new CommandError("PLAYER_NOT_SELECTED", describeRejection("PLAYER_NOT_SELECTED", snap.rules));
+        const player = snap.players.find((p) => p.id === cmd.playerId) ?? null;
+        const rejection = checkUnsold({ status: snap.status, currentPlayerId: snap.currentPlayerId, lotOpen: snap.bidding.open, player, hasBids: snap.bidding.bids.length > 0 });
+        if (rejection) throw new CommandError(rejection, describeRejection(rejection, snap.rules));
         await db.batch([
-          guard(db, `${S("status")} = 'ACTIVE' AND ${S("current_player_id")} = ?1 AND EXISTS (SELECT 1 FROM auction_players WHERE player_id = ?1 AND status IN ('AVAILABLE','UNSOLD'))`, cmd.playerId),
+          guard(
+            db,
+            `${S("status")} = 'ACTIVE' AND ${S("lot_open")} = 1 AND ${S("current_player_id")} = ?1 AND ${LIVE_BIDS} = 0
+             AND EXISTS (SELECT 1 FROM auction_players WHERE player_id = ?1 AND status IN ('AVAILABLE','UNSOLD'))`,
+            cmd.playerId,
+          ),
           db.prepare("UPDATE auction_players SET status = 'UNSOLD', unsold_count = unsold_count + 1 WHERE player_id = ?1").bind(cmd.playerId),
-          this.event("PLAYER_UNSOLD", adminId, at, { playerId: cmd.playerId, metadata: { round: player.unsoldCount + 1 } }),
-          this.bump(at),
+          this.event("PLAYER_UNSOLD", adminId, at, { playerId: cmd.playerId, metadata: { round: (player?.unsoldCount ?? 0) + 1, lot: snap.bidding.lotNumber } }),
+          db.prepare("UPDATE auction_settings SET lot_open = 0, version = version + 1, updated_at = ?1 WHERE id = 1").bind(at),
         ]);
         return {};
       }
 
       case "correct": {
-        const key = typeof cmd.idempotencyKey === "string" ? cmd.idempotencyKey.trim() : "";
-        if (!KEY.test(key)) throw new CommandError("BAD_REQUEST", "Missing request key. Reload the page and try again.");
+        const key = AuctionRoom.requestKey(cmd.idempotencyKey);
         const prior = await this.priorCorrection(key, { action: ["CHANGE_PRICE", "CHANGE_TEAM", "CHANGE_PRICE_TEAM"], saleId: cmd.saleId, teamId: cmd.teamId, price: cmd.price });
         if (prior) return prior;
         if (!validReason(cmd.reason)) throw new CommandError("REASON_REQUIRED", "Give a reason for the correction (5–300 characters).");
@@ -852,6 +1111,7 @@ export class AuctionRoom {
              AND EXISTS (SELECT 1 FROM auction_teams WHERE id = ?3)
              AND ?4 = CAST(?4 AS INTEGER)
              AND ?4 >= ${S("minimum_bid")} AND ?4 <= ${S("maximum_bid")}
+             AND ${ON_LADDER("?4")}
              AND ${others("COUNT(*)")} < ${S("players_per_team")}
              AND ?4 <= (SELECT initial_budget FROM auction_teams WHERE id = ?3) - ${others("COALESCE(SUM(sold_price), 0)")}
                        - (${S("players_per_team")} - 1 - ${others("COUNT(*)")}) * ${S("minimum_bid")}`,
@@ -863,9 +1123,13 @@ export class AuctionRoom {
             from.price,
           ),
           db.prepare("UPDATE auction_sales SET reversed_at = ?2, reversed_by = ?3, reversal_reason = ?4 WHERE id = ?1").bind(cmd.saleId, at, adminId, `Corrected: ${reason}`),
+          // The replacement keeps the original sale's lot and auction sequence.
           db
-            .prepare("INSERT INTO auction_sales (id, player_id, team_id, sold_price, confirmed_at, admin_id, idempotency_key) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)")
-            .bind(newSaleId, playerId, cmd.teamId, cmd.price, at, adminId, `correction-${key}`),
+            .prepare(
+              `INSERT INTO auction_sales (id, player_id, team_id, sold_price, confirmed_at, admin_id, idempotency_key, lot_id, lot_number)
+               SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, lot_id, lot_number FROM auction_sales WHERE id = ?8`,
+            )
+            .bind(newSaleId, playerId, cmd.teamId, cmd.price, at, adminId, `correction-${key}`, cmd.saleId),
           db.prepare("UPDATE auction_players SET status = 'SOLD', winning_team_id = ?2, sold_price = ?3, sold_at = ?4 WHERE player_id = ?1").bind(playerId, cmd.teamId, cmd.price, at),
           this.correctionRow({ action, playerId, originalSaleId: cmd.saleId, replacementSaleId: newSaleId, fromTeamId: from.teamId, toTeamId: cmd.teamId, fromPrice: from.price, toPrice: cmd.price, reason, adminId, at, key }),
           this.event("SALE_CORRECTED", adminId, at, {
@@ -880,8 +1144,7 @@ export class AuctionRoom {
       }
 
       case "undo": {
-        const key = typeof cmd.idempotencyKey === "string" ? cmd.idempotencyKey.trim() : "";
-        if (!KEY.test(key)) throw new CommandError("BAD_REQUEST", "Missing request key. Reload the page and try again.");
+        const key = AuctionRoom.requestKey(cmd.idempotencyKey);
         const prior = await this.priorCorrection(key, { action: ["UNDO_SALE"], saleId: cmd.saleId });
         if (prior) return prior;
         if (!validReason(cmd.reason)) throw new CommandError("REASON_REQUIRED", "Give a reason for undoing the sale (5–300 characters).");
@@ -909,8 +1172,7 @@ export class AuctionRoom {
       }
 
       case "reopen": {
-        const key = typeof cmd.idempotencyKey === "string" ? cmd.idempotencyKey.trim() : "";
-        if (!KEY.test(key)) throw new CommandError("BAD_REQUEST", "Missing request key. Reload the page and try again.");
+        const key = AuctionRoom.requestKey(cmd.idempotencyKey);
         const prior = await this.priorCorrection(key, { action: ["REOPEN_PLAYER"], playerId: cmd.playerId });
         if (prior) return prior;
         if (!validReason(cmd.reason)) throw new CommandError("REASON_REQUIRED", "Give a reason for reopening the player (5–300 characters).");

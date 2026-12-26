@@ -9,7 +9,7 @@ import { TeamGrid } from "@/components/teams/TeamGrid";
 
 export const metadata: Metadata = {
   title: "Teams",
-  description: `Meet the ${teams.length} teams of ${site.name} – ${site.season}, with team owners and icon players.`,
+  description: `Meet the ${teams.length} teams of ${site.name} – ${site.season}: owners, co-owners, icon players and live squads.`,
 };
 
 export default function TeamsPage() {

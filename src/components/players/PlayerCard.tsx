@@ -29,6 +29,7 @@ export function PlayerCard({
           name={player.name}
           sizes={CARD_SIZES}
           priority={priority}
+          framing={player.framing}
           className="group-hover:scale-[1.04]"
         />
 

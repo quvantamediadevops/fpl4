@@ -3,7 +3,9 @@ import { tournament } from "@/config/tournament";
 import { formatINR } from "@/lib/tournament";
 import { SectionHeading } from "@/components/tournament/SectionHeading";
 
+/** Shown only once the prize money is announced. */
 export function PrizeSection() {
+  if (!tournament.prizes) return null;
   const { winner, runnerUp } = tournament.prizes;
   return (
     <section aria-labelledby="prize-title">

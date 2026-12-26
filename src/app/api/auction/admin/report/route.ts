@@ -11,7 +11,7 @@ export async function GET() {
   return new Response(auctionCsv(snapshot, detail), {
     headers: {
       "Content-Type": "text/csv; charset=utf-8",
-      "Content-Disposition": `attachment; filename="fpl-s4-auction-${suffix}.csv"`,
+      "Content-Disposition": `attachment; filename="victory-cup-auction-${suffix}.csv"`,
       "Cache-Control": "no-store",
     },
   });

@@ -2,7 +2,7 @@
 
 import { Lock } from "lucide-react";
 import { useState } from "react";
-import { Emblem } from "@/components/layout/Logo";
+import { VictoryCrest } from "@/components/victory-cup/VictoryCrest";
 import { StadiumBackdrop } from "@/components/presentation/StadiumBackdrop";
 
 export function AdminLogin({ configured }: { configured: boolean }) {
@@ -38,9 +38,9 @@ export function AdminLogin({ configured }: { configured: boolean }) {
       <StadiumBackdrop />
       <form onSubmit={onSubmit} className="relative w-full max-w-sm rounded-3xl border border-gold/30 bg-[#0a1020]/90 p-7 shadow-[0_40px_120px_-20px_rgb(0_0_0/0.9)] backdrop-blur-md">
         <div className="flex items-center gap-3">
-          <Emblem className="h-12 w-11" />
+          <VictoryCrest className="h-12 w-11" />
           <div>
-            <p className="text-xs font-extrabold tracking-[0.18em]">FERTILIZER PREMIER LEAGUE</p>
+            <p className="text-xs font-extrabold tracking-[0.18em]">VICTORY CUP</p>
             <h1 className="mt-1 text-lg font-black tracking-[0.12em] text-gold-light">AUCTION CONTROL ROOM</h1>
           </div>
         </div>

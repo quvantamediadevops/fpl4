@@ -1,4 +1,7 @@
-export const PLAYER_ROLES = ["BATSMAN", "BOWLER", "ALL ROUNDER"] as const;
+import type { PhotoFraming } from "@/config/victory-cup-photo-framing";
+
+/** Victory Cup player roles (the auction, the player pages and the presentation all use these). */
+export const PLAYER_ROLES = ["BATSMAN", "BOWLER", "ALL-ROUNDER", "WICKET-KEEPER"] as const;
 
 export type PlayerRole = (typeof PLAYER_ROLES)[number];
 
@@ -29,6 +32,8 @@ export interface PublicPlayer {
   role: PlayerRole | null;
   /** Same-origin proxy path, or null when no usable photo was supplied. */
   photo: string | null;
+  /** Face-aware framing of the photo; absent = default framing. */
+  framing?: PhotoFraming;
 }
 
 export interface PlayerStats {
@@ -36,6 +41,7 @@ export interface PlayerStats {
   batsmen: number;
   bowlers: number;
   allRounders: number;
+  wicketKeepers: number;
   /** Players whose role is missing or unrecognised (counted in total only). */
   unassigned: number;
 }
