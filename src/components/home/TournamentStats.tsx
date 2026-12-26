@@ -1,22 +1,15 @@
-import { Shield, Target, Users, Zap } from "lucide-react";
-import type { PlayerStats } from "@/types/player";
-import { cn } from "@/lib/utils";
+import { Crown, Shield, Users, UsersRound } from "lucide-react";
 import { StatCard } from "@/components/ui/StatCard";
 
-/** Team count is always known (config); player counts appear only when the sheet loaded. */
-export function TournamentStats({ stats, teamCount }: { stats: PlayerStats | null; teamCount: number }) {
-  if (!stats && teamCount === 0) return null;
+/** Tournament format at a glance; the auction-player count comes from the sheet when it loaded. */
+export function TournamentStats({ teamCount, auctionPlayers, squadSize }: { teamCount: number; auctionPlayers: number | null; squadSize: number }) {
   return (
-    <section aria-label="Tournament statistics" className="container-page relative -mt-6 sm:-mt-8">
-      <div className={cn("grid gap-2.5 sm:gap-4", stats ? "grid-cols-2 sm:grid-cols-4" : "grid-cols-2 sm:max-w-sm sm:grid-cols-1")}>
-        {teamCount > 0 && <StatCard icon={Shield} value={teamCount} label="Registered Teams" />}
-        {stats && (
-          <>
-            <StatCard icon={Users} value={stats.total} label="Registered Players" />
-            <StatCard icon={Zap} value={stats.batsmen} label="Batsmen" accent="bat" />
-            <StatCard icon={Target} value={stats.bowlers} label="Bowlers" accent="bowl" />
-          </>
-        )}
+    <section aria-label="Tournament statistics" className="container-page relative -mt-8 sm:-mt-10">
+      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 sm:gap-4">
+        <StatCard icon={Shield} value={teamCount} label="Teams" />
+        {auctionPlayers !== null && <StatCard icon={Users} value={auctionPlayers} label="Auction Players" accent="bat" />}
+        <StatCard icon={Crown} value={teamCount} label="Icon Players" />
+        <StatCard icon={UsersRound} value={squadSize} label="Players per Squad" accent="bat" />
       </div>
     </section>
   );

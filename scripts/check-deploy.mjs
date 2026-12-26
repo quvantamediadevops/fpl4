@@ -16,17 +16,17 @@ if (!/^https:\/\/[^/]+\.[^/]+/.test(url) || /localhost|127\.0\.0\.1|example\.com
 }
 
 // 2. KV namespace for the data cache must be a real id.
-const raw = readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8");
-let wrangler = null;
-try {
-  // strip // and /* */ comments (outside strings) and trailing commas, then parse
-  const json = raw
-    .replace(/("(?:\\.|[^"\\])*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (m, str) => str ?? "")
-    .replace(/,(\s*[}\]])/g, "$1");
-  wrangler = JSON.parse(json);
-} catch {
-  problems.push("wrangler.jsonc could not be parsed.");
+// Reads a JSONC file (comments outside strings and trailing commas removed); null if unreadable.
+function readJsonc(file) {
+  try {
+    const raw = readFileSync(new URL(file, import.meta.url), "utf8");
+    return JSON.parse(raw.replace(/("(?:\\.|[^"\\])*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (m, str) => str ?? "").replace(/,(\s*[}\]])/g, "$1"));
+  } catch {
+    return null;
+  }
 }
+const wrangler = readJsonc("../wrangler.jsonc");
+if (!wrangler) problems.push("wrangler.jsonc could not be parsed.");
 if (wrangler) {
   const kv = (wrangler.kv_namespaces ?? []).filter((n) => n.binding === "NEXT_INC_CACHE_KV");
   if (kv.length !== 1) {
@@ -66,10 +66,50 @@ if (wrangler) {
   if (wrangler.keep_vars !== true) problems.push('wrangler.jsonc: "keep_vars": true is missing (dashboard variables would be removed on deploy).');
 }
 
+// 5. Worker Previews (every branch except main, via `npx wrangler preview`): preview-only D1 and KV,
+//    never the production ones, and the migrations config must target that same preview database.
+if (wrangler) {
+  const before = problems.length;
+  const p = wrangler.previews;
+  const prodKv = (wrangler.kv_namespaces ?? []).find((n) => n.binding === "NEXT_INC_CACHE_KV");
+  const prodDb = (wrangler.d1_databases ?? []).find((d) => d.binding === "AUCTION_DB");
+  const kv = (p?.kv_namespaces ?? []).filter((n) => n.binding === "NEXT_INC_CACHE_KV");
+  const db = (p?.d1_databases ?? []).filter((d) => d.binding === "AUCTION_DB");
+  const room = (p?.durable_objects?.bindings ?? []).find((b) => b.name === "AUCTION_ROOM");
+  const missingVars = Object.keys(wrangler.vars ?? {}).filter((k) => !(k in (p?.vars ?? {})));
+  if (!p || typeof p !== "object") {
+    problems.push('wrangler.jsonc: the "previews" block is missing (Workers Builds deploys other branches with `npx wrangler preview`).');
+  } else {
+    if (missingVars.length) problems.push(`wrangler.jsonc: previews.vars is missing ${missingVars.join(", ")}.`);
+    if (kv.length !== 1 || !/^[0-9a-f]{32}$/.test(kv[0].id ?? "")) problems.push("wrangler.jsonc: previews needs one NEXT_INC_CACHE_KV binding with the preview-only namespace id.");
+    else if (kv[0].id === prodKv?.id) problems.push("wrangler.jsonc: previews NEXT_INC_CACHE_KV is the PRODUCTION namespace. Previews must use the preview-only namespace.");
+    if (db.length !== 1 || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(db[0].database_id ?? "")) {
+      problems.push("wrangler.jsonc: previews needs one AUCTION_DB binding with the preview-only database id.");
+    } else if (db[0].database_id === prodDb?.database_id || db[0].database_name === prodDb?.database_name) {
+      problems.push("wrangler.jsonc: previews AUCTION_DB is the PRODUCTION auction database. Previews must use the preview-only database.");
+    } else if (db[0].remote) {
+      problems.push('wrangler.jsonc: previews AUCTION_DB has "remote": true. Remove it.');
+    }
+    if (!room || room.class_name !== "AuctionRoom" || room.script_name) {
+      problems.push("wrangler.jsonc: previews needs the AUCTION_ROOM → AuctionRoom binding (no script_name), so each Preview gets its own AuctionRoom.");
+    }
+    const mig = readJsonc("../wrangler.preview-migrations.jsonc");
+    const mdb = mig?.d1_databases ?? [];
+    if (!mig) problems.push("wrangler.preview-migrations.jsonc could not be parsed.");
+    else if (mig.name === PRODUCTION_WORKER || mig.main) problems.push(`wrangler.preview-migrations.jsonc must not be deployable (no "main", not named ${PRODUCTION_WORKER}).`);
+    else if (mdb.length !== 1 || mdb[0].database_id !== db[0]?.database_id || mdb[0].database_name !== db[0]?.database_name) {
+      problems.push("wrangler.preview-migrations.jsonc must point at the same preview-only database as previews.d1_databases in wrangler.jsonc.");
+    }
+  }
+  if (problems.length === before) {
+    console.log(`✓ Previews → D1 ${db[0].database_name} (${db[0].database_id}), KV ${kv[0].id}, own AuctionRoom per Preview; no production resource shared`);
+  }
+}
+
 if (problems.length) {
   console.error("✗ Not ready to deploy:\n  - " + problems.join("\n  - "));
   process.exit(1);
 }
 console.log(`✓ Deploy config OK (Worker ${wrangler.name}, site URL ${url})`);
-console.log(`  Reminder: these must exist on ${PRODUCTION_WORKER} (secrets or dashboard runtime variables): GOOGLE_SHEETS_SPREADSHEET_ID, GOOGLE_SHEETS_SERVICE_ACCOUNT_EMAIL, GOOGLE_SHEETS_PRIVATE_KEY, AUCTION_ADMINS, AUCTION_SESSION_SECRET, and AUCTION_SUPER_ADMINS for the hard reset (check: npx wrangler secret list --name ${PRODUCTION_WORKER}).`);
-console.log("  Reminder: apply auction migrations before deploying: npx wrangler d1 migrations apply AUCTION_DB --remote");
+console.log(`  Reminder: these must exist on ${PRODUCTION_WORKER} (secrets or dashboard runtime variables): GOOGLE_SHEETS_SPREADSHEET_ID, GOOGLE_SHEETS_SERVICE_ACCOUNT_EMAIL, GOOGLE_SHEETS_PRIVATE_KEY, VICTORY_CUP_GOOGLE_SHEET_ID, VICTORY_CUP_GOOGLE_SHEET_GID, AUCTION_ADMINS, AUCTION_SESSION_SECRET, and AUCTION_SUPER_ADMINS for the hard reset (check: npx wrangler secret list --name ${PRODUCTION_WORKER}).`);
+console.log("  Reminder: apply auction migrations before deploying, after the verified backup in docs/victory-cup-migration.md: npx wrangler d1 migrations apply AUCTION_DB --remote");

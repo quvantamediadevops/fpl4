@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import { useCallback, useState, type CSSProperties } from "react";
-import type { PhotoFraming } from "@/config/victory-cup-photo-framing";
+import type { PhotoCrop, PhotoFraming } from "@/config/victory-cup-photo-framing";
 import { cn, initials } from "@/lib/utils";
 
 /** Initials avatar used when a photo is missing, private or fails to load. Never a stock image. */
@@ -16,7 +16,7 @@ export function PlayerAvatarFallback({
   className?: string;
   /** Scales the initials with the frame (presentation screen); default sizing suits cards. */
   large?: boolean;
-  /** "amber" for the Victory Cup presentation; FPL screens keep navy. */
+  /** "amber" for the Victory Cup presentation screen; every other screen uses navy. */
   tone?: "navy" | "amber";
 }) {
   return (
@@ -70,17 +70,19 @@ export function PlayerPhoto({
   retry?: boolean;
   /** Face-aware position (and optional zoom) for this photo; default keeps the top-third framing. */
   framing?: PhotoFraming;
-  /** Apply the framing's zoom (stage photo); thumbnails use the position only. */
+  /** Stage photo (true): the framing with its zoom. Thumbnail (false): the face-centred thumbnail crop when one is
+   *  measured, otherwise the framing's position only. */
   zoom?: boolean;
   /** Placeholder colours: "amber" on the Victory Cup presentation. */
   tone?: "navy" | "amber";
-  /** Image description; defaults to the FPL Season 4 wording used on the FPL pages. */
+  /** Image description; defaults to "<name>, Victory Cup Season 2 player". */
   alt?: string;
   priority?: boolean;
   className?: string;
   /** Dark placeholder and frame-scaled initials, for the presentation screen. */
   stage?: boolean;
 }) {
+  const crop = cropFor(framing, zoom);
   const [failed, setFailed] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -118,9 +120,9 @@ export function PlayerPhoto({
         key={attempt}
         ref={ref}
         src={src}
-        alt={alt ?? `${name}, Fertilizer Premier League Season 4 player`}
+        alt={alt ?? `${name}, Victory Cup Season 2 player`}
         fill
-        sizes={sizes}
+        sizes={!zoom && crop?.zoom ? scaledSizes(sizes, crop.zoom) : sizes}
         priority={priority}
         loading={priority ? undefined : "lazy"}
         onError={handleError}
@@ -130,18 +132,29 @@ export function PlayerPhoto({
           loaded ? "opacity-100" : "opacity-0",
           className,
         )}
-        style={framingStyle(framing, zoom)}
+        style={cropStyle(crop)}
       />
     </>
   );
 }
 
-function framingStyle(framing: PhotoFraming | undefined, zoom: boolean): CSSProperties | undefined {
+function cropFor(framing: PhotoFraming | undefined, zoom: boolean): PhotoCrop | undefined {
   if (!framing) return undefined;
-  const style: CSSProperties = { objectPosition: `${framing.x}% ${framing.y}%` };
-  if (zoom && framing.zoom && framing.zoom > 1) {
-    style.transform = `scale(${framing.zoom})`;
-    style.transformOrigin = `${framing.ox ?? 50}% ${framing.oy ?? 50}%`;
+  return zoom ? framing : (framing.thumb ?? { x: framing.x, y: framing.y });
+}
+
+function cropStyle(crop: PhotoCrop | undefined): CSSProperties | undefined {
+  if (!crop) return undefined;
+  const style: CSSProperties = { objectPosition: `${crop.x}% ${crop.y}%` };
+  if (crop.zoom && crop.zoom > 1) {
+    style.transform = `scale(${crop.zoom})`;
+    style.transformOrigin = `${crop.ox ?? 50}% ${crop.oy ?? 50}%`;
   }
   return style;
+}
+
+/** A zoomed thumbnail shows a smaller part of the photo, so it asks for a proportionally larger image ("48px" → "116px"). */
+function scaledSizes(sizes: string, zoom: number): string {
+  const px = /^(\d+)px$/.exec(sizes.trim());
+  return px ? `${Math.ceil(Number(px[1]) * zoom)}px` : sizes;
 }

@@ -18,13 +18,20 @@ function store(key: string, value: string | null) {
   } catch {}
 }
 
+/** ?role=wicket-keeper (hyphens; spaces and underscores are accepted too). */
 function parseRole(raw: string | null): RoleFilter {
-  const value = (raw ?? "").toUpperCase().replace(/-/g, " ");
+  const value = (raw ?? "").toUpperCase().replace(/[\s_]+/g, "-");
   return (PLAYER_ROLES as readonly string[]).includes(value) ? (value as RoleFilter) : "ALL";
 }
 
-const roleCount = (stats: PlayerStats, role: RoleFilter) =>
-  role === "ALL" ? stats.total : role === "BATSMAN" ? stats.batsmen : role === "BOWLER" ? stats.bowlers : stats.allRounders;
+const ROLE_COUNT: Record<RoleFilter, (s: PlayerStats) => number> = {
+  ALL: (s) => s.total,
+  BATSMAN: (s) => s.batsmen,
+  BOWLER: (s) => s.bowlers,
+  "ALL-ROUNDER": (s) => s.allRounders,
+  "WICKET-KEEPER": (s) => s.wicketKeepers,
+};
+const roleCount = (stats: PlayerStats, role: RoleFilter) => ROLE_COUNT[role](stats);
 
 export function PlayerDirectory({
   players,
@@ -67,7 +74,7 @@ export function PlayerDirectory({
     }
     const next = new URLSearchParams();
     if (query.trim()) next.set("q", query.trim());
-    if (role !== "ALL") next.set("role", role.toLowerCase().replace(" ", "-"));
+    if (role !== "ALL") next.set("role", role.toLowerCase());
     if (currentPage > 1) next.set("page", String(currentPage));
     const search = next.toString();
     const url = search ? `${window.location.pathname}?${search}` : window.location.pathname;

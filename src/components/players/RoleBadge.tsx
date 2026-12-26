@@ -4,7 +4,8 @@ import { cn, roleMeta } from "@/lib/utils";
 const solid: Record<PlayerRole, string> = {
   BATSMAN: "bg-bat text-white",
   BOWLER: "bg-bowl-deep text-white",
-  "ALL ROUNDER": "bg-ar text-white",
+  "ALL-ROUNDER": "bg-ar text-white",
+  "WICKET-KEEPER": "bg-wk-deep text-white",
 };
 
 export function RoleBadge({

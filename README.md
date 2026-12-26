@@ -1,6 +1,8 @@
-# Fertilizer Premier League – Season 4
+# Victory Cup – Cricket Tournament · Season 2
 
-Official tournament website. Next.js 16.4.6 (App Router, React Server Components), Tailwind CSS 4, Motion for React, deployed to **Cloudflare Workers** with the OpenNext adapter. Player data comes straight from the registration Google Sheet.
+Official tournament website and player auction system for VICTORY CUP · Season 2. Next.js 16.4.6 (App Router, React Server Components), Tailwind CSS 4, Motion for React, deployed to **Cloudflare Workers** with the OpenNext adapter. Player data comes straight from the Victory Cup registration Google Sheet (section 9).
+
+> Sections 1–6 document the original registration-sheet pipeline (`GOOGLE_SHEETS_*`, `/api/photos`) from Season 4 of the previous tournament. No page uses it since the Victory Cup migration; the public player pages, the player introduction and the auction pool all read the Victory Cup sheet. Production migration and rollback: [`docs/victory-cup-migration.md`](docs/victory-cup-migration.md).
 
 ## What is public — and what never leaves the server
 
@@ -74,7 +76,7 @@ Failures (API disabled, folder not shared, deleted file, not an image, unsupport
 ### What the Form owner must do (their Google account)
 
 1. Open Google Drive → the Form's upload folder → the **`PLAYER PHOTO (File responses)`** subfolder (only this one — never the payment screenshot folder).
-2. Share → add `fpl-sheets-reader@deeptiranjan-wp.iam.gserviceaccount.com` → **Viewer** → untick "Notify people" → Share.
+2. Share → add the service-account address (`GOOGLE_SHEETS_SERVICE_ACCOUNT_EMAIL` in `.env.local`) → **Viewer** → untick "Notify people" → Share.
    Do **not** change General access; the folder stays private.
 
 ### What you must do (your Google Cloud project `deeptiranjan-wp`)
@@ -138,7 +140,7 @@ Edit the Google Sheet. The website follows it automatically:
 
 ### Teams, fixtures, results and tournament information
 
-These pages read from `src/config/tournament.ts`. Each page shows an empty state until you add official entries there, then redeploy. The shapes are typed in `src/types/tournament.ts`. Team logos go in `public/teams/`.
+These pages read from `src/config/tournament.ts` (teams, owners, co-owners, icon players, logos). Each page shows an empty state until you add official entries there, then redeploy. The shapes are typed in `src/types/tournament.ts`. Team logos go in `public/victory-cup/teams/`; a team without a logo shows its monogram.
 
 ## 6. How automatic refresh works
 
@@ -214,10 +216,33 @@ Production is Git-connected: Worker **`fpl4`** ← `quvantamediadevops/fpl4`, br
 |---|---|
 | Build command | `npx opennextjs-cloudflare build` |
 | Deploy command | `npx opennextjs-cloudflare deploy` |
+| Non-production branch deploy command | `npx wrangler preview` (see Worker Previews below) |
 | Build variable | `NEXT_PUBLIC_SITE_URL` = production URL |
-| Runtime variables / secrets | Google Sheets values (dashboard), `AUCTION_ADMINS`, `AUCTION_SESSION_SECRET` |
+| Runtime variables / secrets | Google Sheets and Victory Cup sheet values (dashboard), `AUCTION_ADMINS`, `AUCTION_SESSION_SECRET`, `AUCTION_SUPER_ADMINS` |
 
-Before the first push: `git init`, then confirm `git status` does not list `.env.local`, `.dev.vars` or any `*.json` key file (all are git-ignored).
+Before the first push: `git init`, then confirm `git status` does not list `.env.local`, `.dev.vars` or any `*.json` key file (all are git-ignored). **A push to `main` deploys.** Apply any new D1 migration to production first.
+
+### Worker Previews (every branch except `main`)
+
+Workers Builds deploys other branches with `npx wrangler preview`. A Preview gets its own URL and uses only the `previews` block in `wrangler.jsonc`, never the production settings:
+
+| Production | Preview |
+|---|---|
+| D1 `fpl-auction` | D1 `fpl-auction-preview`, shared by all Previews |
+| KV namespace bound as `NEXT_INC_CACHE_KV` | preview-only namespace `fpl4-preview-cache` |
+| `AuctionRoom` Durable Object | a new, empty `AuctionRoom` for every Preview (automatic) |
+| dashboard variables and secrets | the three plain variables in `previews.vars`; secrets only if added for Previews |
+
+`check:deploy` fails if the `previews` block points at the production database or namespace. One-time setup:
+
+```bash
+CI=1 npx wrangler d1 create fpl-auction-preview --location apac   # CI=1: Wrangler does not edit wrangler.jsonc
+CI=1 npx wrangler kv namespace create fpl4-preview-cache
+# put both ids into previews in wrangler.jsonc and into wrangler.preview-migrations.jsonc, then:
+npx wrangler d1 migrations apply PREVIEW_DB --remote --config wrangler.preview-migrations.jsonc
+```
+
+Apply every new migration to the Preview database with the last command as well. Secrets are never copied to Previews: without them a Preview shows the "being set up" pages and nobody can sign in to its control room. To test with data, add Preview-only values with `npx wrangler preview base-config secret put NAME` (typed at the prompt): the Google Sheets and Victory Cup sheet settings, and Preview-only `AUCTION_ADMINS`, `AUCTION_SESSION_SECRET` and `AUCTION_SUPER_ADMINS`. Preview URLs on workers.dev are public (sent with `noindex`); put them behind Cloudflare Access if needed. Remove one with `npx wrangler preview delete --name <branch>`.
 
 ### Limits and caching
 
@@ -230,35 +255,32 @@ Before the first push: `git init`, then confirm `git status` does not list `.env
 Routes: `/auction/admin` (control room, sign-in required) and three public, read-only broadcast screens: `/auction/player-presentation` (player on the block, recent purchases, icons, budgets), `/auction/team-squads` (all eight squads live) and `/auction/auction-summary` (totals, top buys, franchise spending). On a broadcast screen press **1**, **2**, **3** to switch screens and **F** for fullscreen; the screens share one live connection, so switching keeps fullscreen. `/auction/presenter`, `/auction/teams`, `/team-squads` and `/auction-summary` redirect to these screens. The pre-auction player introduction (shared with owners for the ICON list and team strategy) is at `/player-presentation`. All are `noindex, nofollow`.
 
 **How it works**
-- Teams bid in the room; the admin records the result. There is no online bidding.
-- Cloudflare D1 (`AUCTION_DB`) is the permanent record. The `AuctionRoom` Durable Object runs every admin action one at a time and pushes live state to the screens over WebSockets.
-- Each sale is one D1 transaction. The database itself refuses a second live sale of a player, a reused confirmation, and any change or deletion of sales or audit events.
-- Rules are stored in the database (`auction_settings`): budget ₹4,000, 11 auction players per team plus the pre-assigned icon (12 in total), any whole-rupee price from ₹100 to ₹3,000. The maximum price for a team's next player is `min(3000, remaining − 100 × slots left after this one)`.
-- Icon players come from `src/config/tournament.ts` (`icon`). They are separate people from the registrations (a registered player with the same name stays in the auction), are pre-assigned to their team and cost nothing.
+- Teams bid in the room; the auctioneer records every bid in the control room. There is no online bidding.
+- Cloudflare D1 (`AUCTION_DB`) is the permanent record. The `AuctionRoom` Durable Object runs every admin action one at a time and pushes live state to the screens over WebSockets. Budgets, squads and the next allowed bid are always computed on the server; the browser never decides them.
+- Each bid and each sale is one D1 transaction that re-checks its own conditions. The database itself refuses a second live sale of a player, a bid that is not above the current one, a sale that would exceed a team's 13 slots or ₹4,500, a reused confirmation, and any rewrite or deletion of bids, sales or audit events (a bid can only be retracted, and a sale only reversed, once).
+- Rules (`src/config/victory-cup.ts`, stored in `auction_settings` when the pool is loaded): 8 teams, ₹4,500 purse each, 13 auction players per team plus the pre-assigned icon (14 in total), 104 auction players. Base price ₹100. Bids rise +₹50 up to ₹500, then +₹100 (100, 150, … 500, 600, 700 …). The highest a team can bid is the largest ladder price ≤ `remaining − 100 × (slots left − 1)`, so every team can always fill its squad at the base price.
+- Icon players come from `src/config/tournament.ts` (`icon`). They are pre-assigned to their team, cost nothing and never enter the auction pool.
 
-**Migrations:** `0001_auction.sql` (schema), `0002_auction_corrections.sql` (corrections ledger; widens the audit event types — the events table is rebuilt with every row kept) and `0003_auction_reset.sql` (hard reset: append-only `auction_admin_audit`, and delete triggers that allow clearing history only inside an audited reset transaction). Apply new migrations to production with `npx wrangler d1 migrations apply AUCTION_DB --remote` **before** pushing code that needs them.
+**Roles** (names in the `AUCTION_ADMINS` secret; super admins also listed in `AUCTION_SUPER_ADMINS`)
+- **Super admin:** load the pool, start, pause/resume, complete (or close early with a recorded reason), correct or undo sales, reopen unsold players, hard reset, plus everything an auctioneer can do.
+- **Auctioneer:** select the player, record bids (and retract the last one), SOLD, UNSOLD, pause/resume, next/previous.
+- **Public:** the broadcast screens and team pages, read-only, no sign-in.
 
-**One-time production setup on Worker `fpl4` (needs approval; not done yet)**
-1. `npx wrangler d1 create fpl-auction --location apac` and paste its `database_id` into `wrangler.jsonc` (`AUCTION_DB`, replacing the placeholder).
-2. `npx wrangler d1 migrations apply AUCTION_DB --remote`
-3. Create admin accounts: `node scripts/auction-admin.mjs <name> [<name> …]`. It prints each password once, then two values to store as secrets: `npx wrangler secret put AUCTION_ADMINS --name fpl4` (PBKDF2 password hashes) and `npx wrangler secret put AUCTION_SESSION_SECRET --name fpl4` (session-signing key; set once).
-4. `npm run check:deploy`, then commit and push to `main` (Git-connected deploy). The `AuctionRoom` Durable Object is created by the `auction-v1` migration in `wrangler.jsonc`. `check:deploy` blocks until step 1 is done.
+**Migrations:** `0001_auction.sql` (schema), `0002_auction_corrections.sql` (corrections ledger), `0003_auction_reset.sql` (audited hard reset) and `0004_victory_cup.sql` (Victory Cup: bid ladder and bidding-round columns, the `auction_bids` table, four player roles including Wicket-Keeper, a database-level quota/budget check on every sale; existing rows are copied unchanged). Apply new migrations to production with `npx wrangler d1 migrations apply AUCTION_DB --remote` **before** pushing code that needs them. The Victory Cup cut-over is described step by step in [`docs/victory-cup-migration.md`](docs/victory-cup-migration.md).
+
+Admin accounts: `node scripts/auction-admin.mjs <name> [<name> …]` prints each password once and the values for `npx wrangler secret put AUCTION_ADMINS --name fpl4` and (once) `AUCTION_SESSION_SECRET`.
 
 **On the day**
-1. Sign in at `/auction/admin`, press **Load pool from registrations** (copies the current registrations; must be exactly 8 × 11 = 88), check the icons, then **Start auction**.
-2. Open `/auction/player-presentation` on the big screen and press **F** (fullscreen). Switch to the squads (**2**) or summary (**3**) at any time.
-3. Per player: select → physical bidding → choose the winning team and price → **Confirm sold** (or **Mark unsold**; unsold players can be selected again later).
-4. Mistakes: **Correct / Undo** on the sale under **Recent Sales** (or in **Auction History & Corrections**), with a mandatory reason:
-   - **Correct Price**, **Change Team** or **Correct Price & Team**: the original sale is reversed and a corrected sale recorded in one transaction; budgets and squads are recalculated from live sales.
-   - **Undo Sale → Mark UNSOLD**: the sale is reversed and the player becomes UNSOLD (sellable again later).
-   - **Reopen** an UNSOLD player to return them to AVAILABLE.
-   - Nothing is ever deleted: reversed sales, corrections (`auction_corrections`) and audit events stay on record and appear in both reports.
-5. **Complete** only succeeds when all 88 are sold and every team has 11. Then download the CSV or print the team report.
+1. A super admin signs in at `/auction/admin`, presses **Load Victory Cup pool** (copies the players from the Victory Cup sheet; refused unless there are exactly 8 × 13 = 104), checks the icons, then **Start auction**. Icons come from the team configuration and are never part of the pool.
+2. Open `/auction/player-presentation` on the big screen and press **F** (fullscreen). Switch to the squads (**2**) or summary (**3**) at any time. Each team's live page is `/teams/<team>`.
+3. Per player: select (the round opens at ₹100) → choose the bidding team → **Confirm bid** for each bid called in the room (the amount is always the next ladder step; teams that cannot afford it or have 13 players are blocked) → **SOLD** to the highest bidder at the highest bid, or **Unsold** if nobody bid. **Undo last bid** retracts only the latest bid. Unsold players can be selected again later for a second round.
+4. Mistakes after a sale (super admin): **Correct / Undo** under **Recent Sales** (or in **Auction History & Corrections**), with a mandatory reason. The original sale is reversed and a corrected sale recorded in one transaction; nothing is ever deleted.
+5. **Complete** succeeds only when every team has 13 auction players. A super admin can close the auction early with a written reason, as long as no bids are pending on the current player. Then download the CSV or print the team report.
 
-**Hard reset (super-admins only)** — for clearing a demonstration auction before the real one.
-- Enable it by listing admin names in the Worker variable `AUCTION_SUPER_ADMINS` (comma-separated, e.g. `deepti`). Unset or empty means nobody can reset; other admins never see the **Danger Zone**.
-- Control room → **Danger Zone** (bottom) → **Hard reset auction** → read stage 1 → tick the acknowledgement and type `RESET FPL SEASON 4 AUCTION` exactly → **Permanently reset auction**. The Danger Zone states which database it acts on (LOCAL PREVIEW or PRODUCTION).
-- What happens: every other admin action is refused while it runs; a full backup of the auction tables is written to the auction server's private storage and verified (SHA-256 + row counts) — if that fails nothing is reset; then one D1 transaction deletes corrections, sales and audit events, returns every player to AVAILABLE and the auction to NOT_STARTED. Teams, owners, logos, ICONs, the player pool, rules, admin accounts, sessions and migrations are kept. All screens update live.
+**Hard reset (super-admins only)** — clears all auction activity before the real auction.
+- Control room → **Danger Zone** (bottom) → **Hard reset auction** → read stage 1 → tick the acknowledgement and type `RESET VICTORY CUP AUCTION` exactly → **Permanently reset auction**. The Danger Zone states which database it acts on (LOCAL PREVIEW or PRODUCTION).
+- What happens: every other admin action is refused while it runs; a full backup of the auction tables (including bids) is written to the auction server's private storage and verified (SHA-256 + row counts) — if that fails nothing is reset; then one D1 transaction deletes corrections, bids, sales and audit events, returns every player to AVAILABLE and the auction to NOT_STARTED. Teams, owners, logos, icons, the player pool, rules, admin accounts, sessions and migrations are kept. All screens update live.
+- A database that still holds the previous tournament's data is shown as such: the broadcast screens wait until the Victory Cup pool is loaded, **Load Victory Cup pool** is offered once a hard reset has cleared the old auction, and **Start auction** is refused until that pool is loaded.
 - Every attempt is recorded in `auction_admin_audit` (STARTED / COMPLETED / FAILED, admin, time, database, backup id) and that record is never cleared.
 - Recovery: the success screen links the backup (JSON, super-admin only, `/api/auction/admin/reset-backups/<id>`). In production, D1 Time Travel can also restore the whole database to the moment before the reset: `npx wrangler d1 time-travel restore fpl-auction --timestamp=<backup time>` (this overwrites the database; check `npx wrangler d1 time-travel info fpl-auction --timestamp=…` first).
 - The reset is never run automatically (not by deploys or migrations). Local tests: `scripts/auction-reset-smoke.mjs` (refuses non-local URLs).
@@ -266,15 +288,15 @@ Routes: `/auction/admin` (control room, sign-in required) and three public, read
 **Local development**
 - The auction needs the Workers runtime: its Durable Object and live channel are in `worker.ts`, which `next dev` does not load. Under `npm run dev` the auction pages show a notice instead.
 - Run `npm run auction:local`. It applies the migration to the local D1 database (`.wrangler/state`, never `--remote`), builds, and starts the preview at http://localhost:8787 (`/auction/admin`, `/player-presentation`, `/team-squads`, `/auction-summary`).
-- Test login: put `AUCTION_ADMINS` and `AUCTION_SESSION_SECRET` from `node scripts/auction-admin.mjs local-admin` in `.dev.vars`. That file is gitignored and only used locally.
+- Local accounts: `npm run auction:local-admin -- <name> --super` asks for a password you choose (typed twice, never shown), stores only its hash in `.dev.vars` (gitignored, local preview only) and keeps the other local accounts; leave out `--super` for an auctioneer. Restart the local preview afterwards. The local preview never sees the production accounts (the `AUCTION_ADMINS` Worker secret), so local and production passwords are independent.
 
 **Tests**
-- `npm run test:auction`: rule tests (budget, reserve, limits, start and completion checks).
-- `node scripts/auction-smoke.mjs`: a full auction against a local preview only (refuses non-local URLs). Needs a freshly migrated local database: `npx wrangler d1 migrations apply AUCTION_DB --local`.
+- `npm run test:auction`: rule tests (configuration, bid ladder, budget reserve, quotas, sales, corrections, reset).
+- `node scripts/auction-smoke.mjs`: bidding, sales, unsold, re-auction, permissions and races against a local preview only (refuses non-local URLs); `AUCTION_FULL=1` runs a complete 104-player auction. Needs a freshly migrated local database (`npx wrangler d1 migrations apply AUCTION_DB --local`) and `VICTORY_CUP_TEST_FIXTURE=104` in `.dev.vars`.
 
 ## 9. Victory Cup – Season 2 player introduction
 
-`/player-presentation` is the full-screen player introduction for VICTORY CUP · SEASON 2 · FERTILIZER: its own stadium artwork (`public/victory-cup/stadium.svg`, generated by `scripts/generate-victory-stadium.py`), crest, arched gold photo frame, player list, search, keyboard and fullscreen. It shows only name, photo, role and team (when assigned). No prices, budgets or auction state. The live auction screens (`/auction/...`), their FPL stadium and the FPL data are unaffected.
+`/player-presentation` is the full-screen player introduction for VICTORY CUP · SEASON 2 · FERTILIZER: its own stadium artwork (`public/victory-cup/stadium.svg`, generated by `scripts/generate-victory-stadium.py`), crest, arched gold photo frame, player list, search, keyboard and fullscreen. It shows only name, photo, role and team (when assigned). No prices, budgets or auction state. The live auction (section 8) uses the same player list.
 
 **Player data** comes only from the Victory Cup sheet ("VICTORY CUP SESEON ~2 (Responses)", tab "Form Responses 1"), read server-side with the existing service account. It never falls back to the FPL registrations, and it has its own cache (`vc:s2:players`). Columns are found **by their header text**, not by position:
 
@@ -317,8 +339,10 @@ src/
   app/                     routes (players list lives in players/(directory) so profile 404s/redirects return real status codes)
     api/photos/[key]/      photo proxy
   components/{layout,home,players,teams,fixtures,results,ui}
+  auction/                 auction rules, Durable Object (room.ts), pool, reset
   config/site.ts           brand, nav, page size
-  config/tournament.ts     teams, fixtures, results, info (empty until supplied)
+  config/tournament.ts     teams, owners, icons, fixtures, results, info
+  config/victory-cup.ts    tournament identity and auction rules
   lib/env.ts               config parsing
   lib/google-auth.ts       Web Crypto service-account auth
   lib/google-sheets.ts     batchGet of B, D, E + header guard

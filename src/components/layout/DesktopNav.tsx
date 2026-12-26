@@ -19,7 +19,7 @@ export function DesktopNav() {
                 href={item.href}
                 aria-current={active ? "page" : undefined}
                 className={cn(
-                  "relative inline-flex h-10 items-center rounded-full px-3.5 text-sm font-medium transition-colors lg:px-4",
+                  "relative inline-flex h-10 items-center rounded-full px-3 text-sm font-medium transition-colors lg:px-4",
                   active ? "text-ink" : "text-muted hover:text-ink",
                 )}
               >

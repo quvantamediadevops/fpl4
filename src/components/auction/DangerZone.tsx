@@ -43,8 +43,8 @@ export function DangerZone({ info, s, csrf, onApply }: { info: ResetInfo; s: Auc
         <div className="min-w-0">
           <h3 className="text-base font-black tracking-wide text-white">Hard reset auction</h3>
           <p className="mt-1 text-sm text-white/65">
-            Erases every sale, correction and audit event, returns all players to AVAILABLE and the auction to NOT STARTED. Teams, owners, logos, ICONs, the
-            player pool, admin accounts and configuration are kept. A verified backup is taken first; if it fails, nothing is reset.
+            Erases every sale, bid, correction and audit event, returns all players to AVAILABLE and the auction to NOT STARTED. Teams, owners, logos, ICONs,
+            the player pool, admin accounts and configuration are kept. A verified backup is taken first; if it fails, nothing is reset.
           </p>
           <dl className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs text-white/55">
             <div className="flex items-center gap-2">
@@ -208,12 +208,13 @@ function ResetDialog({
                 title="WILL BE ERASED"
                 items={[
                   "All auction sales",
+                  "All bids",
                   "All sale correction records (authorised reset)",
                   "All auction events and history",
                   "Players return to AVAILABLE",
                   `Team budgets return to ${inr(s.rules.teamBudget)}`,
                   `Purchase counts return to 0/${s.rules.playersPerTeam}`,
-                  "Current player selection is cleared",
+                  "Current player and bidding round are cleared",
                   "Auction status returns to NOT STARTED",
                   "All presentation screens show the fresh auction",
                 ]}
@@ -395,7 +396,7 @@ function Success({ outcome, snapshot, onClose }: { outcome: ResetOutcome; snapsh
     <div className="text-center">
       <CheckCircle2 className="mx-auto size-14 text-emerald-300" aria-hidden="true" />
       <h2 className="mt-3 text-2xl font-black tracking-[0.12em] text-emerald-200">AUCTION RESET SUCCESSFUL</h2>
-      <p className="mt-1 text-sm text-white/70">FPL Season 4 is ready for a fresh auction.</p>
+      <p className="mt-1 text-sm text-white/70">Victory Cup is ready for a fresh auction.</p>
       <dl className="mt-5 grid grid-cols-2 gap-2 sm:grid-cols-3">
         {stats.map(([v, l]) => (
           <div key={l} className="rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2.5">

@@ -2,7 +2,7 @@ import { CORRECTION_LABEL, SALE_STATE_LABEL, saleHistory } from "./history";
 import { formatInr } from "./rules";
 import type { AuctionAdminDetail, AuctionSnapshot } from "./types";
 
-const ROLE: Record<string, string> = { BATSMAN: "Batsman", BOWLER: "Bowler", "ALL ROUNDER": "All-Rounder" };
+const ROLE: Record<string, string> = { BATSMAN: "Batsman", BOWLER: "Bowler", "ALL-ROUNDER": "All-Rounder", "WICKET-KEEPER": "Wicket-Keeper" };
 
 function csvCell(value: string | number): string {
   const s = String(value);

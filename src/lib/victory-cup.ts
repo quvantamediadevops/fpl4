@@ -8,6 +8,7 @@ import { SheetsError, fetchVictoryCupColumns } from "@/lib/google-sheets";
 import { getCachedDataset } from "@/lib/player-cache";
 import { stableHash } from "@/lib/utils";
 import { buildVictoryDataset, testFixtureSize, victoryTestFixture, type VictoryDataset, type VictoryPlayerRecord } from "@/lib/victory-cup-data";
+import type { PlayerStats, PublicPlayer } from "@/types/player";
 
 /** KV prefix and isolate slot for Victory Cup – Season 2 players (separate from FPL Season 4). */
 const NAMESPACE = "vc:s2:players";
@@ -48,4 +49,34 @@ export function toPresentationPlayer(player: VictoryPlayerRecord): PresentationP
     team: player.team,
     ...(framing ? { framing } : {}),
   };
+}
+
+/** Same-origin photo path, or null when photos are off or the player supplied none. */
+function photoPath(player: VictoryPlayerRecord): string | null {
+  return process.env.PLAYER_PHOTOS === "on" && player.photoSource ? `/api/victory-cup/photos/${player.key}` : null;
+}
+
+/** Player pages: strips server-only fields (photo source, team) for the browser. */
+export function toPublicPlayer(player: VictoryPlayerRecord): PublicPlayer {
+  const photo = photoPath(player);
+  const framing = photo ? VICTORY_PHOTO_FRAMING[player.key] : undefined;
+  return { id: player.id, number: player.number, name: player.name, role: player.role, photo, ...(framing ? { framing } : {}) };
+}
+
+export function playerStats(dataset: VictoryDataset): PlayerStats {
+  const { total, byRole, noRole } = dataset.stats;
+  return {
+    total,
+    batsmen: byRole.BATSMAN,
+    bowlers: byRole.BOWLER,
+    allRounders: byRole["ALL-ROUNDER"],
+    wicketKeepers: byRole["WICKET-KEEPER"],
+    unassigned: noRole,
+  };
+}
+
+/** Finds a player by full id or by its key (the id's last segment), so old links keep working. */
+export function findPlayer(dataset: VictoryDataset, idOrKey: string): VictoryPlayerRecord | undefined {
+  const key = idOrKey.slice(idOrKey.lastIndexOf("-") + 1).toLowerCase();
+  return dataset.players.find((p) => p.id === idOrKey) ?? dataset.players.find((p) => p.key === key);
 }

@@ -182,6 +182,11 @@ test("photo framing: valid keys, positions within the photo, moderate zoom only"
       assert.ok(f.zoom > 1 && f.zoom <= 1.7, `${key} zoom ${f.zoom}`);
       for (const v of [f.ox, f.oy]) assert.ok(v !== undefined && v >= 0 && v <= 100, `${key} zoom origin`);
     }
+    if (f.thumb) {
+      // Face-centred thumbnail crop: inside the photo, zoom ≤ 3.2 (the thumbnail then asks for a larger image).
+      for (const v of [f.thumb.x, f.thumb.y, f.thumb.ox ?? 50, f.thumb.oy ?? 50]) assert.ok(v >= 0 && v <= 100, `${key} thumbnail crop`);
+      assert.ok(f.thumb.zoom === undefined || (f.thumb.zoom >= 1 && f.thumb.zoom <= 3.2), `${key} thumbnail zoom ${f.thumb.zoom}`);
+    }
   }
 });
 

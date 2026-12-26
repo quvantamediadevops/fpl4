@@ -3,7 +3,7 @@ import { PlayerScreen } from "@/components/broadcast/PlayerScreen";
 
 export const metadata: Metadata = {
   title: "Player Presentation",
-  description: "Live player presentation for the Fertilizer Premier League Season 4 auction.",
+  description: "Live player auction display for Victory Cup – Season 2: current player, highest bid, team purses and results.",
   robots: { index: false, follow: false },
 };
 

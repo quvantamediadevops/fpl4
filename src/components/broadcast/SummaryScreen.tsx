@@ -14,13 +14,14 @@ import { AnimatedInr, EASE, useSquadChanges } from "./live-motion";
 const ROLES: { role: PlayerRole; label: string; bar: string }[] = [
   { role: "BATSMAN", label: "BATSMEN", bar: "bg-sky-400" },
   { role: "BOWLER", label: "BOWLERS", bar: "bg-emerald-400" },
-  { role: "ALL ROUNDER", label: "ALL-ROUNDERS", bar: "bg-violet-400" },
+  { role: "ALL-ROUNDER", label: "ALL-ROUNDERS", bar: "bg-violet-400" },
+  { role: "WICKET-KEEPER", label: "WICKET-KEEPERS", bar: "bg-amber-400" },
 ];
 const PAD = "px-[clamp(1rem,2.2vw,3rem)]";
 
 export function SummaryScreen() {
   return (
-    <BroadcastShell eyebrow="FPL SEASON 4" title="Auction summary">
+    <BroadcastShell eyebrow="VICTORY CUP · SEASON 2" title="Auction summary">
       {(s) => <SummaryBody s={s} />}
     </BroadcastShell>
   );
@@ -41,7 +42,7 @@ function SummaryBody({ s }: { s: AuctionSnapshot }) {
   const final = s.status === "COMPLETED";
 
   return (
-    <main className={cn("relative z-10 flex flex-none flex-col gap-[clamp(0.6rem,1.2vh,1.1rem)] pt-[clamp(0.6rem,1.2vh,1rem)] pb-[clamp(0.75rem,1.8vh,1.5rem)] fit:min-h-0 fit:flex-1", PAD)}>
+    <div className={cn("relative z-10 flex flex-none flex-col gap-[clamp(0.6rem,1.2vh,1.1rem)] pt-[clamp(0.6rem,1.2vh,1rem)] pb-[clamp(0.75rem,1.8vh,1.5rem)] fit:min-h-0 fit:flex-1", PAD)}>
       {final && (
         <p className="self-start rounded-full border border-gold/60 bg-gold/15 px-4 py-1 text-[clamp(0.62rem,0.72vw,0.85rem)] font-extrabold tracking-[0.3em] text-gold-light">FINAL RESULTS · AUCTION COMPLETE</p>
       )}
@@ -74,7 +75,7 @@ function SummaryBody({ s }: { s: AuctionSnapshot }) {
                     >
                       <span className={cn("w-[1.4em] text-center font-display text-[clamp(1.1rem,1.5vw,1.8rem)] font-extrabold", i === 0 ? "text-gold-light" : "text-white/35")}>{i + 1}</span>
                       <span className="relative aspect-square h-[clamp(2.2rem,5vh,3.4rem)] shrink-0 overflow-hidden rounded-lg ring-1 ring-white/10">
-                        <PlayerPhoto src={p.photo} name={p.name} sizes="64px" stage />
+                        <PlayerPhoto src={p.photo} name={p.name} sizes="64px" stage framing={p.framing} zoom={false} />
                       </span>
                       <span className="min-w-0 flex-1 leading-tight">
                         <span className="block truncate font-display text-[clamp(1rem,1.3vw,1.55rem)] font-bold uppercase">{p.name}</span>
@@ -93,7 +94,7 @@ function SummaryBody({ s }: { s: AuctionSnapshot }) {
 
           <section className="bc-panel shrink-0 p-[clamp(0.8rem,1.1vw,1.3rem)]" aria-label="Spend by category">
             <h2 className="bc-eyebrow">SPEND BY CATEGORY</h2>
-            <ul className="mt-[clamp(0.5rem,1vh,0.75rem)] grid grid-cols-3 gap-[clamp(0.4rem,0.6vw,0.75rem)]">
+            <ul className="mt-[clamp(0.5rem,1vh,0.75rem)] grid grid-cols-2 gap-[clamp(0.4rem,0.6vw,0.75rem)] sm:grid-cols-4">
               {byRole.map((r) => (
                 <li key={r.role} className="rounded-xl bg-white/[0.04] px-3 py-[clamp(0.4rem,0.8vh,0.6rem)]">
                   <p className="text-[clamp(0.5rem,0.56vw,0.68rem)] font-extrabold tracking-[0.18em] text-white/45">{r.label}</p>
@@ -109,9 +110,9 @@ function SummaryBody({ s }: { s: AuctionSnapshot }) {
         </div>
 
         <section className="bc-panel flex flex-col p-[clamp(0.8rem,1.1vw,1.3rem)] fit:min-h-0" aria-label="Franchise spending">
-          <h2 className="bc-eyebrow">FRANCHISE SPENDING</h2>
+          <h2 className="bc-eyebrow">TEAM SPENDING</h2>
           <div className="mt-[clamp(0.4rem,0.8vh,0.6rem)] grid grid-cols-[minmax(0,1fr)_auto_auto_auto] gap-x-[clamp(0.6rem,1vw,1.25rem)] border-b border-white/10 pb-1.5 text-[clamp(0.48rem,0.54vw,0.66rem)] font-extrabold tracking-[0.2em] text-white/40 sm:grid-cols-[minmax(0,1.3fr)_minmax(0,1.6fr)_auto_auto_auto]">
-            <span>FRANCHISE</span>
+            <span>TEAM</span>
             <span className="hidden sm:block">BUDGET USED</span>
             <span className="text-right">SPENT</span>
             <span className="text-right">LEFT</span>
@@ -163,7 +164,7 @@ function SummaryBody({ s }: { s: AuctionSnapshot }) {
           </ul>
         </section>
       </div>
-    </main>
+    </div>
   );
 }
 

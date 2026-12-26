@@ -12,12 +12,13 @@ import { AnimatedInr, EASE, useSquadChanges, type Changes } from "./live-motion"
 const ROLE: Record<PlayerRole, { label: string; cls: string }> = {
   BATSMAN: { label: "Batsman", cls: "bg-sky-400/12 text-sky-200 ring-sky-300/25" },
   BOWLER: { label: "Bowler", cls: "bg-emerald-400/12 text-emerald-200 ring-emerald-300/25" },
-  "ALL ROUNDER": { label: "All-Rounder", cls: "bg-violet-400/14 text-violet-200 ring-violet-300/25" },
+  "ALL-ROUNDER": { label: "All-Rounder", cls: "bg-violet-400/14 text-violet-200 ring-violet-300/25" },
+  "WICKET-KEEPER": { label: "Wicket-Keeper", cls: "bg-amber-400/14 text-amber-200 ring-amber-300/25" },
 };
 
 export function SquadsScreen() {
   return (
-    <BroadcastShell eyebrow="ALL EIGHT FRANCHISES" title="Team squads live" sub={(s) => <SquadsLine s={s} />}>
+    <BroadcastShell eyebrow="ALL EIGHT TEAMS" title="Team squads live" sub={(s) => <SquadsLine s={s} />}>
       {(s) => <SquadsBody s={s} />}
     </BroadcastShell>
   );
@@ -27,11 +28,11 @@ function SquadsBody({ s }: { s: AuctionSnapshot }) {
   const changes = useSquadChanges(s);
   return (
     <>
-      <main className="relative z-10 grid flex-none grid-cols-1 gap-[clamp(0.6rem,0.8vw,1rem)] px-[clamp(1rem,2.2vw,3rem)] pt-[clamp(0.5rem,1vh,0.9rem)] pb-[clamp(0.75rem,1.8vh,1.5rem)] sm:grid-cols-2 fit:min-h-0 fit:flex-1 fit:grid-cols-4 fit:grid-rows-2">
+      <div className="relative z-10 grid flex-none grid-cols-1 gap-[clamp(0.6rem,0.8vw,1rem)] px-[clamp(1rem,2.2vw,3rem)] pt-[clamp(0.5rem,1vh,0.9rem)] pb-[clamp(0.75rem,1.8vh,1.5rem)] sm:grid-cols-2 fit:min-h-0 fit:flex-1 fit:grid-cols-4 fit:grid-rows-2">
         {s.teams.map((t, i) => (
           <TeamPanel key={t.id} team={t} index={i} playersPerTeam={s.rules.playersPerTeam} changes={changes} />
         ))}
-      </main>
+      </div>
     </>
   );
 }

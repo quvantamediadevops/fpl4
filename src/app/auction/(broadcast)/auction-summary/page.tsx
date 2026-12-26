@@ -3,7 +3,7 @@ import { SummaryScreen } from "@/components/broadcast/SummaryScreen";
 
 export const metadata: Metadata = {
   title: "Auction Summary",
-  description: "Live auction totals, top buys and franchise spending.",
+  description: "Live auction totals, top buys and team spending.",
   robots: { index: false, follow: false },
 };
 

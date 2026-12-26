@@ -65,11 +65,17 @@ export const roleMeta: Record<
     badge: "bg-bowl/8 text-bowl-deep ring-bowl/25",
     dot: "bg-bowl",
   },
-  "ALL ROUNDER": {
-    label: "All Rounder",
-    plural: "All Rounders",
+  "ALL-ROUNDER": {
+    label: "All-Rounder",
+    plural: "All-Rounders",
     badge: "bg-ar/8 text-ar ring-ar/20",
     dot: "bg-ar",
+  },
+  "WICKET-KEEPER": {
+    label: "Wicket-Keeper",
+    plural: "Wicket-Keepers",
+    badge: "bg-wk/10 text-wk-deep ring-wk/25",
+    dot: "bg-wk",
   },
 };
 

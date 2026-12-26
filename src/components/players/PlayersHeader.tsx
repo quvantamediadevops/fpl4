@@ -27,7 +27,7 @@ export function PlayersHeader({ children }: { children?: ReactNode }) {
           MEET THE PLAYERS
         </h1>
         <p className="mt-2.5 max-w-2xl text-[15px] leading-relaxed text-muted sm:mt-3 sm:text-base">
-          Explore the officially registered players of {site.name} – {site.season}.
+          The auction players of {site.name} – {site.season}. Search by name or filter by role.
         </p>
         {children && <div className="mt-5 sm:mt-7">{children}</div>}
       </div>

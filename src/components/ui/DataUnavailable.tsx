@@ -8,7 +8,7 @@ export function DataUnavailable({ reason }: { reason: "not_configured" | "unavai
       <EmptyState
         icon={Settings2}
         title="Player list is being set up"
-        description="Registered players will appear here as soon as the official registration sheet is connected."
+        description="The Victory Cup players will appear here as soon as the official player sheet is connected."
       />
     );
   }

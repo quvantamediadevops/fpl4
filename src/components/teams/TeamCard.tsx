@@ -1,8 +1,9 @@
 "use client";
 
 import { m } from "motion/react";
-import { Crown, Star, type LucideIcon } from "lucide-react";
+import { ArrowRight, Crown, Handshake, Star, type LucideIcon } from "lucide-react";
 import Image from "next/image";
+import Link from "next/link";
 import { useState } from "react";
 import type { Team } from "@/types/tournament";
 import { TeamCrest } from "@/components/teams/TeamCrest";
@@ -57,7 +58,7 @@ export function TeamCard({ team }: { team: Team }) {
       whileHover={{ y: -5 }}
       transition={{ type: "spring", stiffness: 380, damping: 28 }}
       aria-labelledby={`team-${team.slug}`}
-      className="group relative flex h-full overflow-hidden rounded-[20px] border border-line bg-white shadow-card transition-[box-shadow,border-color] duration-300 hover:border-champion/40 hover:shadow-[0_22px_40px_-22px_rgb(17_24_39/0.45)] sm:flex-col"
+      className="group relative flex h-full overflow-hidden rounded-[20px] border border-line bg-white shadow-card transition-[box-shadow,border-color] duration-300 focus-within:ring-2 focus-within:ring-royal hover:border-champion/40 hover:shadow-[0_22px_40px_-22px_rgb(17_24_39/0.45)] sm:flex-col"
     >
       {/* Crest panel: left tile on mobile, top band from sm up */}
       <div className="relative flex w-[104px] shrink-0 items-center justify-center overflow-hidden bg-navy sm:h-[148px] sm:w-auto">
@@ -88,12 +89,20 @@ export function TeamCard({ team }: { team: Team }) {
           id={`team-${team.slug}`}
           className="mt-1 text-[17px] leading-tight font-black tracking-tight break-words text-navy uppercase sm:text-xl"
         >
-          {team.name}
+          {/* Stretched link: the whole card opens the team's live squad page. */}
+          <Link href={`/teams/${team.slug}`} className="after:absolute after:inset-0 after:content-[''] focus-visible:outline-none">
+            {team.name}
+          </Link>
         </h2>
         <dl className="mt-3 grid grid-cols-2 gap-3 border-t border-line pt-3 sm:mt-auto sm:pt-4">
           <Role icon={Crown} label="Owner" value={team.owner} tone="gold" />
+          {team.coOwner && <Role icon={Handshake} label="Co-owner" value={team.coOwner} tone="gold" />}
           <Role icon={Star} label="Icon" value={team.icon} tone="blue" photo={team.iconPhoto} />
         </dl>
+        <p className="mt-4 inline-flex items-center gap-1.5 text-[11px] font-bold tracking-[0.14em] text-royal transition-colors group-hover:text-navy">
+          LIVE SQUAD &amp; PURSE
+          <ArrowRight className="size-3.5 transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
+        </p>
       </div>
     </m.article>
   );

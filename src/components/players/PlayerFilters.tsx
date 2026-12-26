@@ -8,12 +8,13 @@ const filters: { value: RoleFilter; label: string; count: (s: PlayerStats) => nu
   { value: "ALL", label: "All Players", count: (s) => s.total, dot: "bg-gold" },
   { value: "BATSMAN", label: "Batsman", count: (s) => s.batsmen, dot: "bg-bat" },
   { value: "BOWLER", label: "Bowler", count: (s) => s.bowlers, dot: "bg-bowl" },
-  { value: "ALL ROUNDER", label: "All Rounder", count: (s) => s.allRounders, dot: "bg-ar" },
+  { value: "ALL-ROUNDER", label: "All-Rounder", count: (s) => s.allRounders, dot: "bg-ar" },
+  { value: "WICKET-KEEPER", label: "Wicket-Keeper", count: (s) => s.wicketKeepers, dot: "bg-wk" },
 ];
 
 /**
- * 2 × 2 on phones (every option visible, nothing clipped, no hidden scrolling),
- * a single row from 640px up.
+ * Two columns on phones with "All Players" across the top (every option visible, nothing clipped,
+ * no hidden scrolling), a single row from 640px up.
  */
 export function PlayerFilters({
   value,
@@ -37,6 +38,7 @@ export function PlayerFilters({
             onClick={() => onChange(f.value)}
             className={cn(
               "relative inline-flex min-h-11 min-w-0 items-center justify-between gap-2 rounded-xl px-3.5 text-[13px] font-semibold transition-[color,box-shadow,transform] active:scale-[0.97] sm:justify-start sm:rounded-full sm:px-4",
+              f.value === "ALL" && "col-span-2 sm:col-span-1",
               active ? "text-ink" : "bg-white text-ink/80 shadow-card ring-1 ring-line hover:text-ink hover:ring-ink/20",
             )}
           >

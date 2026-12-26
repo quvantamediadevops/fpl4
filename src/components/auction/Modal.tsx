@@ -4,7 +4,7 @@ import { m } from "motion/react";
 import { useRef, type ReactNode } from "react";
 import { useDialog } from "@/components/presentation/shared";
 
-/** Accessible modal: focus trap, Escape (unless busy), focus returned on close. */
+/** Accessible modal: focus trap, Escape (unless busy), focus returned on close. Scrolls when taller than a small phone screen. */
 export function Modal({ title, onClose, busy = false, children }: { title: string; onClose: () => void; busy?: boolean; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   useDialog(ref, () => {
@@ -12,7 +12,7 @@ export function Modal({ title, onClose, busy = false, children }: { title: strin
   });
   return (
     <m.div
-      className="fixed inset-0 z-[70] grid place-items-center bg-black/70 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-[70] grid place-items-center overflow-y-auto bg-black/70 p-4 backdrop-blur-sm"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
@@ -27,7 +27,7 @@ export function Modal({ title, onClose, busy = false, children }: { title: strin
         aria-modal="true"
         aria-label={title}
         tabIndex={-1}
-        className="w-full max-w-lg rounded-3xl border border-gold/30 bg-[#0a1020] p-6 text-white shadow-[0_40px_120px_-20px_rgb(0_0_0/0.9)] outline-none"
+        className="w-full max-w-lg rounded-3xl border border-gold/30 bg-[#0a1020] p-5 text-white shadow-[0_40px_120px_-20px_rgb(0_0_0/0.9)] outline-none sm:p-6"
         initial={{ y: 12, scale: 0.98 }}
         animate={{ y: 0, scale: 1 }}
         exit={{ y: 8, scale: 0.98 }}

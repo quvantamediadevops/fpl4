@@ -23,8 +23,8 @@ const ROLE_ALIASES: Record<string, PlayerRole> = {
   BATTING: "BATSMAN",
   BOWLER: "BOWLER",
   BOWLING: "BOWLER",
-  ALLROUNDER: "ALL ROUNDER",
-  ALLROUNDERS: "ALL ROUNDER",
+  ALLROUNDER: "ALL-ROUNDER",
+  ALLROUNDERS: "ALL-ROUNDER",
 };
 
 export function normalizeRole(raw: string | undefined): PlayerRole | null {
@@ -97,11 +97,12 @@ export function buildDataset(columns: PublicColumns): PlayerDataset {
 }
 
 export function computeStats(players: PlayerRecord[]): PlayerStats {
-  const stats: PlayerStats = { total: players.length, batsmen: 0, bowlers: 0, allRounders: 0, unassigned: 0 };
+  const stats: PlayerStats = { total: players.length, batsmen: 0, bowlers: 0, allRounders: 0, wicketKeepers: 0, unassigned: 0 };
   for (const p of players) {
     if (p.role === "BATSMAN") stats.batsmen++;
     else if (p.role === "BOWLER") stats.bowlers++;
-    else if (p.role === "ALL ROUNDER") stats.allRounders++;
+    else if (p.role === "ALL-ROUNDER") stats.allRounders++;
+    else if (p.role === "WICKET-KEEPER") stats.wicketKeepers++;
     else stats.unassigned++;
   }
   return stats;

@@ -1,0 +1,17 @@
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	// ONLY for applying migrations to the Preview auction database (never production):
+	//   npx wrangler d1 migrations apply PREVIEW_DB --remote --config wrangler.preview-migrations.jsonc
+	// Must point at the same database as previews.d1_databases in wrangler.jsonc (check:deploy enforces this).
+	// Not a deployable Worker: no entry point, and the name is not the production Worker's.
+	"name": "fpl4-preview-migrations",
+	"compatibility_date": "2026-11-01",
+	"d1_databases": [
+		{
+			"binding": "PREVIEW_DB",
+			"database_name": "fpl-auction-preview",
+			"database_id": "92d5e8cb-f775-403d-9dd4-166633134658",
+			"migrations_dir": "migrations"
+		}
+	]
+}

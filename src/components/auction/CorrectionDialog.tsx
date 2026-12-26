@@ -131,7 +131,7 @@ export function CorrectionDialog({
         {/* Original sale */}
         <div className="mt-4 flex flex-wrap items-center gap-4 rounded-2xl bg-white/[0.04] p-4">
           <span className="relative size-20 shrink-0 overflow-hidden rounded-xl ring-1 ring-gold/50">
-            <PlayerPhoto src={player?.photo ?? null} name={name} sizes="80px" stage />
+            <PlayerPhoto src={player?.photo ?? null} name={name} sizes="80px" stage framing={player?.framing} zoom={false} />
           </span>
           <div className="min-w-0 flex-1">
             <p className="truncate text-xl font-black uppercase">{name}</p>
@@ -195,14 +195,14 @@ export function CorrectionDialog({
                       inputMode="numeric"
                       min={s.rules.minimumBid}
                       max={s.rules.maximumBid}
-                      step={1}
+                      step={s.rules.bidIncrementSmall}
                       value={Number.isFinite(price) ? price : ""}
                       onChange={(e) => setPrice(e.target.value === "" ? Number.NaN : Number(e.target.value))}
                       className="h-12 w-full min-w-0 bg-transparent px-2 text-2xl font-black tabular-nums outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
                     />
                   </div>
                   <p className="mt-1 text-[11px] text-white/45">
-                    {inr(s.rules.minimumBid)}–{inr(s.rules.maximumBid)}
+                    Bid ladder: {inr(s.rules.minimumBid)}–{inr(s.rules.bidIncrementThreshold)} in {inr(s.rules.bidIncrementSmall)} steps, then {inr(s.rules.bidIncrementLarge)} steps
                     {check.pos?.canBuy ? ` · max for ${target?.name} ${inr(check.pos.maxNextPrice)}` : ""}
                   </p>
                 </div>

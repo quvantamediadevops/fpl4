@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
+import { headers } from "next/headers";
 import { notFound, permanentRedirect } from "next/navigation";
 import { site } from "@/config/site";
-import { findPlayer, getPlayerDirectory, toPublicPlayer } from "@/lib/players";
+import { findPlayer, getVictoryCupDirectory, toPublicPlayer } from "@/lib/victory-cup";
 import { roleMeta } from "@/lib/utils";
 import { PlayerProfile } from "@/components/players/PlayerProfile";
 import { PlayerGrid } from "@/components/players/PlayerGrid";
@@ -9,7 +10,7 @@ import { DataUnavailable } from "@/components/ui/DataUnavailable";
 import { ButtonLink } from "@/components/ui/Button";
 
 async function load(id: string) {
-  const directory = await getPlayerDirectory();
+  const directory = await getVictoryCupDirectory((await headers()).get("host"));
   if (!directory.ok) return { directory, player: undefined };
   return { directory, player: findPlayer(directory.data, id) };
 }
@@ -21,7 +22,7 @@ export async function generateMetadata({ params }: PageProps<"/players/[id]">): 
 
   const role = player.role ? roleMeta[player.role].label : "Player";
   const pub = toPublicPlayer(player);
-  const description = `${player.name} – registered ${role.toLowerCase()} for ${site.name} ${site.season}.`;
+  const description = `${player.name} – ${role.toLowerCase()} in the ${site.name} ${site.season} player auction.`;
   const images = pub.photo ? [{ url: `${pub.photo}?w=720`, width: 720, alt: player.name }] : undefined;
   return {
     title: `${player.name} – ${role}`,
@@ -61,7 +62,7 @@ export default async function PlayerPage({ params }: PageProps<"/players/[id]">)
             <h2 id="related-heading" className="text-xl font-extrabold tracking-tight sm:text-2xl">
               More {roleMeta[player.role].plural}
             </h2>
-            <ButtonLink href={`/players?role=${player.role.toLowerCase().replace(" ", "-")}`} variant="secondary" className="min-h-11 px-4 text-[11px]">
+            <ButtonLink href={`/players?role=${player.role.toLowerCase()}`} variant="secondary" className="min-h-11 px-4 text-[11px]">
               VIEW ALL
             </ButtonLink>
           </div>

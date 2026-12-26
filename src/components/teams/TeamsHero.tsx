@@ -23,7 +23,7 @@ export function TeamsHero({ count }: { count: number }) {
         <FadeIn>
           <p className="inline-flex items-center gap-2 rounded-full border border-champion/35 bg-white px-3 py-1 text-[11px] font-bold tracking-[0.16em] text-gold-deep shadow-card">
             <span className="size-1.5 rounded-full bg-champion" aria-hidden="true" />
-            FPL · {site.seasonUpper}
+            {site.nameUpper} · {site.seasonUpper}
           </p>
           <h1 className="mt-4 text-[34px] leading-[0.95] font-black tracking-[-0.03em] text-navy xs:text-[40px] sm:text-6xl">
             MEET THE <span className="text-champion">TEAMS</span>

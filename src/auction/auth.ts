@@ -178,7 +178,8 @@ export async function logout(env: AuctionEnv): Promise<void> {
       .bind(await sha256Hex(token), new Date().toISOString())
       .run();
   }
-  jar.delete(SESSION_COOKIE);
+  // A __Host- cookie is only replaced when the Secure flag and Path=/ match, so the deletion carries them too.
+  jar.delete({ name: SESSION_COOKIE, httpOnly: true, secure: true, sameSite: "strict", path: "/" });
 }
 
 /** Same-origin check for state-changing requests (defence in depth with SameSite=Strict). */

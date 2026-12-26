@@ -1,6 +1,7 @@
 import { ArrowUpRight, Gavel, MapPin, ReceiptIndianRupee, type LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { tournament } from "@/config/tournament";
+import { victoryCupRules } from "@/config/victory-cup";
 import { deadlineStatus, formatDate, formatINR, formatTime, mapsUrl } from "@/lib/tournament";
 import { StatusPill } from "@/components/tournament/StatusPill";
 
@@ -32,22 +33,34 @@ function Row({ label, value, sub }: { label: string; value: ReactNode; sub?: Rea
   );
 }
 
+const TBA = <span className="text-base font-semibold text-muted">To be announced</span>;
+
 export function AuctionCard() {
   const a = tournament.auction;
+  const r = victoryCupRules;
   return (
     <Card id="auction-title" icon={Gavel} title="Player auction">
       <dl className="divide-y divide-line">
-        <Row label="Auction budget" value={formatINR(a.budget)} />
-        <Row label="Date" value={<span className="text-base">{formatDate(a.date, "short")}</span>} />
-        <Row label="Time" value={<span className="text-base">{formatTime(a.time)}</span>} />
+        <Row label="Purse per team" value={formatINR(a.budget)} sub={<span className="text-xs text-muted">Icon players do not use the purse</span>} />
+        <Row label="Base price" value={formatINR(r.minimumBid)} />
+        <Row
+          label="Bid steps"
+          value={<span className="text-base">+{formatINR(r.bidIncrementSmall)} / +{formatINR(r.bidIncrementLarge)}</span>}
+          sub={<span className="text-xs text-muted">+{formatINR(r.bidIncrementSmall)} up to {formatINR(r.bidIncrementThreshold)}, then +{formatINR(r.bidIncrementLarge)}</span>}
+        />
+        <Row label="Squad" value={<span className="text-base">1 icon + {r.playersPerTeam}</span>} />
+        <Row label="Date" value={a.date ? <span className="text-base">{formatDate(a.date, "short")}</span> : TBA} />
+        {a.time && <Row label="Time" value={<span className="text-base">{formatTime(a.time)}</span>} />}
       </dl>
     </Card>
   );
 }
 
+/** Shown only once the organisers announce fees and last dates. */
 export function FeesCard({ now }: { now: Date }) {
   const f = tournament.fees;
   const d = tournament.deadlines;
+  if (!f || !d) return null;
   return (
     <Card id="fees-title" icon={ReceiptIndianRupee} title="Registration fees">
       <dl className="divide-y divide-line">
@@ -71,8 +84,11 @@ export function FeesCard({ now }: { now: Date }) {
   );
 }
 
+/** Shown only once the venue is announced. */
 export function VenueCard() {
   const v = tournament.venue;
+  const maps = mapsUrl();
+  if (!v || !maps) return null;
   return (
     <Card id="venue-title" icon={MapPin} title="Venue">
       <address className="not-italic">
@@ -86,7 +102,7 @@ export function VenueCard() {
         </p>
       </address>
       <a
-        href={mapsUrl()}
+        href={maps}
         target="_blank"
         rel="noopener noreferrer"
         className="mt-5 inline-flex min-h-11 items-center gap-1.5 rounded-xl px-4 text-[13px] font-bold ring-1 ring-line transition hover:bg-mist active:scale-[0.97]"

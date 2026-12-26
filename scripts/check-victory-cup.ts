@@ -31,7 +31,7 @@ if (fixture) {
   if (!config) {
     fail(
       "Victory Cup sheet not configured. Set VICTORY_CUP_GOOGLE_SHEET_ID and VICTORY_CUP_GOOGLE_SHEET_GID " +
-        "(optional VICTORY_CUP_GOOGLE_SHEET_RANGE, default A1:E), plus the existing " +
+        "(optional VICTORY_CUP_GOOGLE_SHEET_RANGE, default A1:Z), plus the existing " +
         "GOOGLE_SHEETS_SERVICE_ACCOUNT_EMAIL / GOOGLE_SHEETS_PRIVATE_KEY. Or a malformed VICTORY_CUP_GOOGLE_SHEET_RANGE.",
     );
   }

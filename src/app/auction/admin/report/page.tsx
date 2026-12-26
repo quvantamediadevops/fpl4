@@ -23,7 +23,7 @@ export default async function AuctionReportPage() {
     <div data-standalone className="min-h-dvh bg-white px-6 py-8 text-ink print:p-0">
       <header className="mx-auto flex max-w-5xl items-end justify-between gap-4 border-b-2 border-ink pb-4">
         <div>
-          <p className="text-xs font-bold tracking-[0.2em] text-muted">FERTILIZER PREMIER LEAGUE · SEASON 4</p>
+          <p className="text-xs font-bold tracking-[0.2em] text-muted">VICTORY CUP · CRICKET TOURNAMENT · SEASON 2</p>
           <h1 className="mt-1 text-3xl font-black">Auction report {s.status === "COMPLETED" ? "" : "(provisional)"}</h1>
           <p className="mt-1 text-sm text-muted">
             {s.status === "COMPLETED" ? "Final" : `Status: ${s.status}`} · generated {new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })} IST · total expenditure {formatInr(s.counts.spent)}
@@ -32,7 +32,7 @@ export default async function AuctionReportPage() {
         <PrintButton />
       </header>
 
-      <main className="mx-auto mt-6 grid max-w-5xl gap-6 md:grid-cols-2 print:grid-cols-2">
+      <div className="mx-auto mt-6 grid max-w-5xl gap-6 md:grid-cols-2 print:grid-cols-2">
         {s.teams.map((t) => (
           <section key={t.id} className="break-inside-avoid rounded-xl border border-line p-4">
             <h2 className="flex items-baseline justify-between text-lg font-black">
@@ -79,45 +79,47 @@ export default async function AuctionReportPage() {
             </table>
           </section>
         ))}
-      </main>
+      </div>
 
       <section className="mx-auto mt-8 max-w-5xl">
         <h2 className="text-lg font-black">Sale history {history.length ? `(${history.length})` : ""}</h2>
         <p className="text-sm text-muted">Every sale ever recorded, oldest first. Reversed sales stay on record; a corrected sale replaces the reversed one.</p>
         {history.length ? (
-          <table className="mt-3 w-full text-sm">
-            <thead>
-              <tr className="border-b border-line text-left text-[11px] tracking-wider text-muted">
-                <th className="py-1 pr-2">Time (IST)</th>
-                <th className="py-1 pr-2">Player</th>
-                <th className="py-1 pr-2">Team</th>
-                <th className="py-1 pr-2 text-right">Price</th>
-                <th className="py-1 pr-2">Kind</th>
-                <th className="py-1">Status / correction</th>
-              </tr>
-            </thead>
-            <tbody>
-              {history.map((h) => (
-                <tr key={h.saleId} className={`border-b border-line/60 align-top ${h.reversedAt ? "text-muted" : ""}`}>
-                  <td className="py-1 pr-2 tabular-nums">{new Date(h.at).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour12: false })}</td>
-                  <td className="py-1 pr-2 font-semibold uppercase">{playerName(h.playerId)}</td>
-                  <td className="py-1 pr-2">{teamName(h.teamId)}</td>
-                  <td className="py-1 pr-2 text-right tabular-nums">{formatInr(h.price)}</td>
-                  <td className="py-1 pr-2">{h.origin === "CORRECTION" ? "Corrected sale" : "Original sale"}</td>
-                  <td className="py-1">
-                    <b>{SALE_STATE_LABEL[h.state]}</b>
-                    {h.endedBy && (
-                      <span className="block text-xs">
-                        {CORRECTION_LABEL[h.endedBy.action]}
-                        {h.endedBy.toTeamId ? ` → ${teamName(h.endedBy.toTeamId)} ${formatInr(h.endedBy.toPrice ?? 0)}` : ""} · {h.endedBy.adminId}: “{h.endedBy.reason}”
-                      </span>
-                    )}
-                    {!h.endedBy && h.reversedAt && <span className="block text-xs">{h.reversedBy}: “{h.reversalReason}”</span>}
-                  </td>
+          <div className="mt-3 overflow-x-auto print:overflow-visible">
+            <table className="w-full min-w-[36rem] text-sm print:min-w-0">
+              <thead>
+                <tr className="border-b border-line text-left text-[11px] tracking-wider text-muted">
+                  <th className="py-1 pr-2">Time (IST)</th>
+                  <th className="py-1 pr-2">Player</th>
+                  <th className="py-1 pr-2">Team</th>
+                  <th className="py-1 pr-2 text-right">Price</th>
+                  <th className="py-1 pr-2">Kind</th>
+                  <th className="py-1">Status / correction</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {history.map((h) => (
+                  <tr key={h.saleId} className={`border-b border-line/60 align-top ${h.reversedAt ? "text-muted" : ""}`}>
+                    <td className="py-1 pr-2 tabular-nums">{new Date(h.at).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour12: false })}</td>
+                    <td className="py-1 pr-2 font-semibold uppercase">{playerName(h.playerId)}</td>
+                    <td className="py-1 pr-2">{teamName(h.teamId)}</td>
+                    <td className="py-1 pr-2 text-right tabular-nums">{formatInr(h.price)}</td>
+                    <td className="py-1 pr-2">{h.origin === "CORRECTION" ? "Corrected sale" : "Original sale"}</td>
+                    <td className="py-1">
+                      <b>{SALE_STATE_LABEL[h.state]}</b>
+                      {h.endedBy && (
+                        <span className="block text-xs">
+                          {CORRECTION_LABEL[h.endedBy.action]}
+                          {h.endedBy.toTeamId ? ` → ${teamName(h.endedBy.toTeamId)} ${formatInr(h.endedBy.toPrice ?? 0)}` : ""} · {h.endedBy.adminId}: “{h.endedBy.reason}”
+                        </span>
+                      )}
+                      {!h.endedBy && h.reversedAt && <span className="block text-xs">{h.reversedBy}: “{h.reversalReason}”</span>}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         ) : (
           <p className="mt-1 text-sm text-muted">No sales yet.</p>
         )}
